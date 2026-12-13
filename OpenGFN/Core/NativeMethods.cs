@@ -111,6 +111,44 @@ namespace OpenGFN.Core
         [DllImport("user32.dll")]
         public static extern short GetAsyncKeyState(int vKey);
 
+        [DllImport("shell32.dll")]
+        private static extern void SHChangeNotify(uint wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+        public static void RefreshShellIcons()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return;
+
+            try
+            {
+                // SHCNE_ASSOCCHANGED (0x08000000) | SHCNF_IDLIST (0x0000)
+                SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch
+            {
+            }
+        }
+
+        public static string GetShortcutTarget(string shortcutPath)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !File.Exists(shortcutPath))
+                return null;
+
+            try
+            {
+                var link = (IShellLinkW)new ShellLink();
+                var file = (IPersistFile)link;
+                file.Load(shortcutPath, 0);
+                var sb = new StringBuilder(1024);
+                link.GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
+                return sb.ToString();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public static bool SetWallpaper(string imagePath)
         {
             if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))

@@ -12,6 +12,9 @@ namespace OpenGFN.Core
         public static Settings Current { get; private set; } = new Settings();
         public static string SettingsPath { get; private set; }
 
+        [DataMember(Name = "settingsSchemaVersion")]
+        public int SettingsSchemaVersion { get; set; } = 2;
+
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
 
@@ -71,6 +74,25 @@ namespace OpenGFN.Core
         [DataMember(Name = "registryBackupIntervalSeconds")]
         public int RegistryBackupIntervalSeconds { get; set; } = 5;
 
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            // DataContractJsonSerializer skips constructors and field initializers.
+            // Explicitly seed all non-default values before JSON fields are populated.
+            SessionHotkeysEnabled = true;
+            InstallDotNetRuntimes = true;
+            EnableNvapiMaxPerf = true;
+            AutoHideConsole = true;
+            RegistryBackupIntervalSeconds = 5;
+            AppsManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/apps.json";
+            SilentAppsManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/silent-apps.json";
+            DesktopManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/desktop.json";
+            GameSavesManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/gamesaves.json";
+            RegistryManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/registry.json";
+            CustomWallpaperPath = string.Empty;
+            JumpIntoActionTarget = string.Empty;
+        }
+
         public static void Load(string baseDirectory)
         {
             Directory.CreateDirectory(baseDirectory);
@@ -90,7 +112,7 @@ namespace OpenGFN.Core
                 {
                     var serializer = new DataContractJsonSerializer(typeof(Settings));
                     Current = (Settings)serializer.ReadObject(ms) ?? new Settings();
-                    UpgradePlaceholderUrlsIfConfigured(Current);
+                    UpgradeSchemaAndPlaceholders(Current);
                 }
             }
             catch (Exception ex)
@@ -100,10 +122,21 @@ namespace OpenGFN.Core
             }
         }
 
-        private static void UpgradePlaceholderUrlsIfConfigured(Settings loaded)
+        private static void UpgradeSchemaAndPlaceholders(Settings loaded)
         {
             var defaults = new Settings();
             bool changed = false;
+
+            if (loaded.SettingsSchemaVersion < 2)
+            {
+                // Migrate pre-v1.1.5 settings files where DataContractJsonSerializer previously zeroed new bools
+                loaded.AutoHideConsole = true;
+                loaded.SessionHotkeysEnabled = true;
+                loaded.InstallDotNetRuntimes = true;
+                loaded.EnableNvapiMaxPerf = true;
+                loaded.SettingsSchemaVersion = 2;
+                changed = true;
+            }
 
             if (IsPlaceholder(loaded.AppsManifestUrl) && !IsPlaceholder(defaults.AppsManifestUrl))
             { loaded.AppsManifestUrl = defaults.AppsManifestUrl; changed = true; }

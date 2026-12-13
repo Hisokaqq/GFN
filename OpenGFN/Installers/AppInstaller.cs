@@ -219,8 +219,24 @@ namespace OpenGFN.Installers
 
         private static void EnsureShortcut(string shortcutPath, string targetPath, string workingDir)
         {
-            if (!File.Exists(shortcutPath) && File.Exists(targetPath))
-                NativeMethods.CreateShortcut(shortcutPath, targetPath, workingDir);
+            if (!File.Exists(targetPath))
+                return;
+
+            bool needsCreate = !File.Exists(shortcutPath);
+            if (!needsCreate)
+            {
+                string currentTarget = NativeMethods.GetShortcutTarget(shortcutPath);
+                if (string.IsNullOrWhiteSpace(currentTarget) ||
+                    !File.Exists(currentTarget) ||
+                    !string.Equals(Path.GetFullPath(currentTarget).TrimEnd('\\'), Path.GetFullPath(targetPath).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                {
+                    needsCreate = true;
+                    try { File.Delete(shortcutPath); } catch { }
+                }
+            }
+
+            if (needsCreate)
+                NativeMethods.CreateShortcut(shortcutPath, targetPath, workingDir, iconLocation: targetPath);
         }
 
         private static void SafeDeleteDirectory(string path)

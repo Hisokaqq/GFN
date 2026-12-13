@@ -120,6 +120,31 @@ namespace OpenGFN.Tests
         }
 
         [Fact]
+        public void Settings_LegacyJsonWithoutAutoHide_UpgradesToTrueAndRespectsLaterOptOut()
+        {
+            string dir = Path.Combine(_tempRoot, "LegacySettingsUpgrade");
+            Directory.CreateDirectory(dir);
+            // Simulate a v1.0.2 settings.json that had no autoHideConsole or schemaVersion field
+            File.WriteAllText(
+                Path.Combine(dir, "settings.json"),
+                "{\"runStartupBatch\":false,\"steamInputEnabled\":true,\"bingWallpaper\":false}");
+
+            Settings.Load(dir);
+            Assert.Equal(2, Settings.Current.SettingsSchemaVersion);
+            Assert.True(Settings.Current.AutoHideConsole);
+            Assert.True(Settings.Current.SessionHotkeysEnabled);
+            Assert.True(Settings.Current.InstallDotNetRuntimes);
+            Assert.True(Settings.Current.EnableNvapiMaxPerf);
+            Assert.True(Settings.Current.SteamInputEnabled);
+
+            // Once upgraded to schema v2, an explicit user opt-out MUST persist
+            Settings.Current.AutoHideConsole = false;
+            Settings.Save();
+            Settings.Load(dir);
+            Assert.False(Settings.Current.AutoHideConsole);
+        }
+
+        [Fact]
         public void Settings_RoundTripAndAllNewParityOptions_Persist()
         {
             string dir = Path.Combine(_tempRoot, "SettingsTest");

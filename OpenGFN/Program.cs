@@ -167,8 +167,10 @@ namespace OpenGFN
                 AppEntry steam64Entry = await desktopAppsTask;
                 await SalsaSteamManager.ConfigureAndStartAsync(baseDir, steam64Entry);
 
-                // 7. Create GFN Unchained Hub & Steam shortcuts and apply signature wallpaper
+                // 7. Create GFN Unchained Hub & Steam shortcuts, persist repaired shortcuts, refresh shell icons, and apply signature wallpaper
                 DesktopManager.CreateDesktopAndStartShortcuts(Assembly.GetExecutingAssembly().Location);
+                shortcutSync.SyncDesktopNow();
+                NativeMethods.RefreshShellIcons();
                 await DesktopManager.ApplyWallpaperAsync(baseDir, cts.Token);
 
                 // 8. Run user StartupBatch.bat and Jump Into Action target

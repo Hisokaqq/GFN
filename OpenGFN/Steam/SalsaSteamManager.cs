@@ -108,8 +108,14 @@ namespace OpenGFN.Steam
                     ? entry.Name
                     : "Steam 64-bit";
                 string desktopShortcut = Path.Combine(desktopDir, $"{shortcutName}.lnk");
-                if (!File.Exists(desktopShortcut))
-                    NativeMethods.CreateShortcut(desktopShortcut, exePath, baseDirectory);
+                string currentTarget = NativeMethods.GetShortcutTarget(desktopShortcut);
+                if (!File.Exists(desktopShortcut) ||
+                    string.IsNullOrWhiteSpace(currentTarget) ||
+                    !string.Equals(Path.GetFullPath(currentTarget).TrimEnd('\\'), Path.GetFullPath(exePath).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                {
+                    try { if (File.Exists(desktopShortcut)) File.Delete(desktopShortcut); } catch { }
+                    NativeMethods.CreateShortcut(desktopShortcut, exePath, baseDirectory, iconLocation: exePath);
+                }
             }
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
