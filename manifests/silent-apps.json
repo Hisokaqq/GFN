@@ -1,0 +1,29 @@
+[
+  {
+    "name": "Powershell",
+    "fileExtension": "exe",
+    "fileName": "pwsh",
+    "archive": "true",
+    "run": "false",
+    "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip",
+    "version": "7.4.6"
+  },
+  {
+    "name": "Open-Shell",
+    "fileExtension": "exe",
+    "fileName": "StartMenu",
+    "archive": "true",
+    "run": "false",
+    "url": "https://salsanowfiles.work/zips/Open-Shell.zip",
+    "version": "1.0.1"
+  },
+  {
+    "name": "SetUserFTA",
+    "fileExtension": "exe",
+    "fileName": "SetUserFTA",
+    "archive": "false",
+    "run": "false",
+    "url": "https://salsanowfiles.work/exes/SetUserFTA.exe",
+    "version": "1.0.0"
+  }
+]

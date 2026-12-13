@@ -1,0 +1,143 @@
+using System;
+using System.IO;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+
+namespace OpenGFN.Core
+{
+    [DataContract]
+    internal sealed class Settings
+    {
+        public static Settings Current { get; private set; } = new Settings();
+        public static string SettingsPath { get; private set; }
+
+        [DataMember(Name = "runStartupBatch")]
+        public bool RunStartupBatch { get; set; } = false;
+
+        [DataMember(Name = "steam64Enabled")]
+        public bool Steam64Enabled { get; set; } = false;
+
+        [DataMember(Name = "steamSilentLaunch")]
+        public bool SteamSilentLaunch { get; set; } = false;
+
+        [DataMember(Name = "steamInputEnabled")]
+        public bool SteamInputEnabled { get; set; } = false;
+
+        [DataMember(Name = "sessionHotkeysEnabled")]
+        public bool SessionHotkeysEnabled { get; set; } = true;
+
+        [DataMember(Name = "installDotNetRuntimes")]
+        public bool InstallDotNetRuntimes { get; set; } = true;
+
+        [DataMember(Name = "enableNvapiMaxPerf")]
+        public bool EnableNvapiMaxPerf { get; set; } = true;
+
+        [DataMember(Name = "bingWallpaper")]
+        public bool BingWallpaper { get; set; } = false;
+
+        [DataMember(Name = "customWallpaperPath")]
+        public string CustomWallpaperPath { get; set; } = string.Empty;
+
+        [DataMember(Name = "jumpIntoActionEnabled")]
+        public bool JumpIntoActionEnabled { get; set; } = false;
+
+        [DataMember(Name = "jumpIntoActionTarget")]
+        public string JumpIntoActionTarget { get; set; } = string.Empty;
+
+        [DataMember(Name = "appsManifestUrl")]
+        public string AppsManifestUrl { get; set; } =
+            "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/apps.json";
+
+        [DataMember(Name = "silentAppsManifestUrl")]
+        public string SilentAppsManifestUrl { get; set; } =
+            "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/silent-apps.json";
+
+        [DataMember(Name = "desktopManifestUrl")]
+        public string DesktopManifestUrl { get; set; } =
+            "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/desktop.json";
+
+        [DataMember(Name = "gameSavesManifestUrl")]
+        public string GameSavesManifestUrl { get; set; } =
+            "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/gamesaves.json";
+
+        [DataMember(Name = "registryManifestUrl")]
+        public string RegistryManifestUrl { get; set; } =
+            "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/registry.json";
+
+        [DataMember(Name = "registryBackupIntervalSeconds")]
+        public int RegistryBackupIntervalSeconds { get; set; } = 5;
+
+        public static void Load(string baseDirectory)
+        {
+            Directory.CreateDirectory(baseDirectory);
+            SettingsPath = Path.Combine(baseDirectory, "settings.json");
+
+            if (!File.Exists(SettingsPath))
+            {
+                Current = new Settings();
+                Save();
+                return;
+            }
+
+            try
+            {
+                string json = File.ReadAllText(SettingsPath, Encoding.UTF8);
+                using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                {
+                    var serializer = new DataContractJsonSerializer(typeof(Settings));
+                    Current = (Settings)serializer.ReadObject(ms) ?? new Settings();
+                    UpgradePlaceholderUrlsIfConfigured(Current);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Failed to parse settings.json ({ex.Message}); using defaults.");
+                Current = new Settings();
+            }
+        }
+
+        private static void UpgradePlaceholderUrlsIfConfigured(Settings loaded)
+        {
+            var defaults = new Settings();
+            bool changed = false;
+
+            if (IsPlaceholder(loaded.AppsManifestUrl) && !IsPlaceholder(defaults.AppsManifestUrl))
+            { loaded.AppsManifestUrl = defaults.AppsManifestUrl; changed = true; }
+            if (IsPlaceholder(loaded.SilentAppsManifestUrl) && !IsPlaceholder(defaults.SilentAppsManifestUrl))
+            { loaded.SilentAppsManifestUrl = defaults.SilentAppsManifestUrl; changed = true; }
+            if (IsPlaceholder(loaded.DesktopManifestUrl) && !IsPlaceholder(defaults.DesktopManifestUrl))
+            { loaded.DesktopManifestUrl = defaults.DesktopManifestUrl; changed = true; }
+            if (IsPlaceholder(loaded.GameSavesManifestUrl) && !IsPlaceholder(defaults.GameSavesManifestUrl))
+            { loaded.GameSavesManifestUrl = defaults.GameSavesManifestUrl; changed = true; }
+            if (IsPlaceholder(loaded.RegistryManifestUrl) && !IsPlaceholder(defaults.RegistryManifestUrl))
+            { loaded.RegistryManifestUrl = defaults.RegistryManifestUrl; changed = true; }
+
+            if (changed)
+                Save();
+        }
+
+        private static bool IsPlaceholder(string url) =>
+            string.IsNullOrWhiteSpace(url) || url.IndexOf("your-org/OpenGFN", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        public static void Save()
+        {
+            if (string.IsNullOrEmpty(SettingsPath))
+                return;
+
+            try
+            {
+                using (var ms = new MemoryStream())
+                {
+                    var serializer = new DataContractJsonSerializer(typeof(Settings));
+                    serializer.WriteObject(ms, Current);
+                    File.WriteAllBytes(SettingsPath, ms.ToArray());
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Failed to save settings.json: {ex.Message}");
+            }
+        }
+    }
+}

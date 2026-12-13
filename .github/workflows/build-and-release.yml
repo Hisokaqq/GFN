@@ -1,0 +1,43 @@
+name: Build & Auto-Release on Push to Main
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Inject GitHub repository slug into URLs
+        shell: pwsh
+        run: |
+          $repo = "${{ github.repository }}"
+          (Get-Content OpenGFN/Core/Settings.cs) -replace 'your-org/OpenGFN', $repo | Set-Content OpenGFN/Core/Settings.cs
+          (Get-Content OpenGFN.Updater/Program.cs) -replace 'your-org/OpenGFN', $repo | Set-Content OpenGFN.Updater/Program.cs
+
+      - name: Build Release (x64)
+        run: .\publish.bat
+
+      - name: Publish rolling 'latest' GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v1.0.$env:GITHUB_RUN_NUMBER"
+          gh release create $tag dist/OpenGFN.exe dist/OpenGFNUpdater.exe `
+            --title "OpenGFN $tag" `
+            --notes "Automated build from commit ${{ github.sha }}" `
+            --latest

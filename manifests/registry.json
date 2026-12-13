@@ -1,0 +1,29 @@
+{
+  "backupIntervalSeconds": 5,
+  "registryKeys": [
+    {
+      "key": "HKCU\\Software",
+      "file": "Software.reg"
+    },
+    {
+      "key": "HKCU\\Software\\Microsoft\\Windows\\Shell\\Bags\\1\\Desktop",
+      "file": "Desktop.reg"
+    },
+    {
+      "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "file": "Advancedexplorer.reg"
+    },
+    {
+      "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID",
+      "file": "CLSID.reg"
+    },
+    {
+      "key": "HKCU\\Software\\Explorer++",
+      "file": "Explorerplusplus.reg"
+    },
+    {
+      "key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband",
+      "file": "Taskband.reg"
+    }
+  ]
+}

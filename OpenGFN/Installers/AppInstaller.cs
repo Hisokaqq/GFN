@@ -1,0 +1,246 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net.Http;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading.Tasks;
+using OpenGFN.Core;
+using OpenGFN.Steam;
+
+namespace OpenGFN.Installers
+{
+    internal static class AppInstaller
+    {
+        private static readonly HttpClient Http = new HttpClient
+        {
+            Timeout = TimeSpan.FromMinutes(3)
+        };
+
+        public static async Task<AppEntry> InstallAllAsync(
+            string appsRootDir,
+            string manifestUrl,
+            string customAppsJsonPath,
+            bool useBuiltInFallback = true)
+        {
+            Directory.CreateDirectory(appsRootDir);
+            var apps = new List<AppEntry>();
+
+            if (!DefaultManifests.IsUnconfiguredPlaceholderUrl(manifestUrl))
+            {
+                try
+                {
+                    string json = await Http.GetStringAsync(manifestUrl);
+                    List<AppEntry> remoteApps = DeserializeList(json);
+                    if (remoteApps != null)
+                        apps.AddRange(remoteApps);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"Remote apps manifest failed ({manifestUrl}): {ex.Message}");
+                }
+            }
+
+            if (apps.Count == 0 && useBuiltInFallback && string.IsNullOrWhiteSpace(customAppsJsonPath))
+            {
+                apps.AddRange(DefaultManifests.GetDefaultDesktopApps());
+                Logger.Info($"Using built-in manifest ({apps.Count} preconfigured desktop apps).");
+            }
+
+            if (!string.IsNullOrWhiteSpace(customAppsJsonPath) && File.Exists(customAppsJsonPath))
+            {
+                try
+                {
+                    string localJson = File.ReadAllText(customAppsJsonPath, Encoding.UTF8);
+                    List<AppEntry> localApps = DeserializeList(localJson);
+                    if (localApps != null)
+                    {
+                        apps.AddRange(localApps);
+                        Logger.Info($"Loaded {localApps.Count} custom app(s) from {customAppsJsonPath}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"Custom apps JSON error: {ex.Message}");
+                }
+            }
+
+            AppEntry salsaSteamEntry = apps.FirstOrDefault(SalsaSteamManager.IsSalsaSteamEntry);
+            List<AppEntry> standardApps = apps.Where(a => !SalsaSteamManager.IsSalsaSteamEntry(a)).ToList();
+
+            if (standardApps.Count == 0)
+            {
+                Logger.Warn("No standard desktop apps in manifest to install.");
+                return salsaSteamEntry;
+            }
+
+            string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            IEnumerable<Task> tasks = standardApps.Select(app => InstallSingleAsync(app, appsRootDir, desktopDir));
+            await Task.WhenAll(tasks);
+            Logger.Success("Desktop app installation pass complete.");
+
+            return salsaSteamEntry;
+        }
+
+        private static async Task InstallSingleAsync(AppEntry app, string appsRootDir, string desktopDir)
+        {
+            if (app == null || string.IsNullOrWhiteSpace(app.Name) || string.IsNullOrWhiteSpace(app.Url))
+                return;
+
+            try
+            {
+                string ext = (app.FileExtension ?? string.Empty).Trim().ToLowerInvariant();
+                string shortcutPath = Path.Combine(desktopDir, $"{app.Name}.lnk");
+                string appDir = Path.Combine(appsRootDir, app.Name);
+                string versionKey = string.IsNullOrWhiteSpace(app.Version) ? "1.0.0" : app.Version.Trim();
+                bool shouldRun = string.Equals(app.Run, "true", StringComparison.OrdinalIgnoreCase);
+
+                if (ext == "exe")
+                {
+                    string exePath = Path.Combine(appsRootDir, app.ExeName);
+                    string markerPath = exePath + ".version";
+
+                    if (!File.Exists(exePath) || NeedsUpdate(markerPath, versionKey))
+                    {
+                        Logger.Info($"Downloading {app.Name} ({versionKey})...");
+                        if (await DownloadAndSwapAsync(app.Url, exePath))
+                            File.WriteAllText(markerPath, versionKey);
+                    }
+                    else
+                    {
+                        Logger.Info($"{app.Name} is up to date.");
+                    }
+
+                    EnsureShortcut(shortcutPath, exePath, appsRootDir);
+                    if (shouldRun && File.Exists(exePath))
+                        SteamDetach.StartClean(new ProcessStartInfo { FileName = exePath, WorkingDirectory = appsRootDir });
+                    return;
+                }
+
+                if (ext == "zip")
+                {
+                    string exePath = Path.Combine(appDir, app.ExeName);
+                    string markerPath = Path.Combine(appDir, ".version");
+
+                    if (!Directory.Exists(appDir) || NeedsUpdate(markerPath, versionKey))
+                    {
+                        Logger.Info($"Installing/updating {app.Name} ({versionKey})...");
+                        if (Directory.Exists(appDir))
+                            SafeDeleteDirectory(appDir);
+
+                        string zipPath = appDir + ".zip";
+                        await DownloadAndSwapAsync(app.Url, zipPath);
+                        ZipFile.ExtractToDirectory(zipPath, appDir);
+                        File.Delete(zipPath);
+                        File.WriteAllText(markerPath, versionKey);
+                    }
+                    else
+                    {
+                        Logger.Info($"{app.Name} is up to date.");
+                    }
+
+                    string resolvedExe = ResolveExtractedExe(appDir, app.ExeName);
+                    if (!string.IsNullOrEmpty(resolvedExe))
+                    {
+                        EnsureShortcut(shortcutPath, resolvedExe, Path.GetDirectoryName(resolvedExe));
+                        if (shouldRun)
+                            SteamDetach.StartClean(new ProcessStartInfo { FileName = resolvedExe, WorkingDirectory = Path.GetDirectoryName(resolvedExe) });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"{app.Name} install failed: {ex.Message}");
+            }
+        }
+
+        private static string ResolveExtractedExe(string appDir, string exeName)
+        {
+            string direct = Path.Combine(appDir, exeName);
+            if (File.Exists(direct))
+                return direct;
+
+            if (!Directory.Exists(appDir))
+                return null;
+
+            return Directory.GetFiles(appDir, exeName, SearchOption.AllDirectories).FirstOrDefault();
+        }
+
+        private static async Task<bool> DownloadAndSwapAsync(string url, string destinationPath)
+        {
+            string tempPath = destinationPath + ".tmp";
+            using (HttpResponseMessage response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+            {
+                response.EnsureSuccessStatusCode();
+                using (Stream input = await response.Content.ReadAsStreamAsync())
+                using (FileStream output = File.Create(tempPath))
+                {
+                    await input.CopyToAsync(output);
+                }
+            }
+
+            for (int attempt = 1; attempt <= 4; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(destinationPath))
+                        File.Delete(destinationPath);
+                    File.Move(tempPath, destinationPath);
+                    return true;
+                }
+                catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < 4)
+                {
+                    await Task.Delay(500);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    try { File.Delete(tempPath); } catch { }
+                    if (!File.Exists(destinationPath))
+                        throw;
+                    Logger.Warn($"{Path.GetFileName(destinationPath)} is currently in use; keeping existing binary.");
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool NeedsUpdate(string markerPath, string targetVersion)
+        {
+            if (!File.Exists(markerPath))
+                return true;
+
+            string current = File.ReadAllText(markerPath).Trim();
+            return !string.Equals(current, targetVersion, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void EnsureShortcut(string shortcutPath, string targetPath, string workingDir)
+        {
+            if (!File.Exists(shortcutPath) && File.Exists(targetPath))
+                NativeMethods.CreateShortcut(shortcutPath, targetPath, workingDir);
+        }
+
+        private static void SafeDeleteDirectory(string path)
+        {
+            try
+            {
+                Directory.Delete(path, true);
+            }
+            catch
+            {
+            }
+        }
+
+        private static List<AppEntry> DeserializeList(string json)
+        {
+            using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+            {
+                var serializer = new DataContractJsonSerializer(typeof(List<AppEntry>));
+                return (List<AppEntry>)serializer.ReadObject(ms);
+            }
+        }
+    }
+}

@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);CA1416;CS0169</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\OpenGFN\Core\Logger.cs" Link="Linked\Logger.cs" />
+    <Compile Include="..\OpenGFN\Core\Settings.cs" Link="Linked\Settings.cs" />
+    <Compile Include="..\OpenGFN\Core\NativeMethods.cs" Link="Linked\NativeMethods.cs" />
+    <Compile Include="..\OpenGFN\Steam\SteamDetach.cs" Link="Linked\SteamDetach.cs" />
+    <Compile Include="..\OpenGFN\Steam\SalsaSteamManager.cs" Link="Linked\SalsaSteamManager.cs" />
+    <Compile Include="..\OpenGFN\Nvidia\NvidiaManager.cs" Link="Linked\NvidiaManager.cs" />
+    <Compile Include="..\OpenGFN\Desktop\HotkeyService.cs" Link="Linked\HotkeyService.cs" />
+    <Compile Include="..\OpenGFN\Installers\AppManifest.cs" Link="Linked\AppManifest.cs" />
+    <Compile Include="..\OpenGFN\Installers\DefaultManifests.cs" Link="Linked\DefaultManifests.cs" />
+    <Compile Include="..\OpenGFN\Installers\AppInstaller.cs" Link="Linked\AppInstaller.cs" />
+    <Compile Include="..\OpenGFN\Installers\SilentAppInstaller.cs" Link="Linked\SilentAppInstaller.cs" />
+    <Compile Include="..\OpenGFN\Installers\DotNetInstaller.cs" Link="Linked\DotNetInstaller.cs" />
+    <Compile Include="..\OpenGFN\Persistence\ShortcutSync.cs" Link="Linked\ShortcutSync.cs" />
+    <Compile Include="..\OpenGFN\Persistence\StartupRunner.cs" Link="Linked\StartupRunner.cs" />
+    <Compile Include="..\OpenGFN\Persistence\GameSavesManager.cs" Link="Linked\GameSavesManager.cs" />
+    <Compile Include="..\OpenGFN\Background\SessionGuard.cs" Link="Linked\SessionGuard.cs" />
+    <Compile Include="..\OpenGFN\Background\JumpIntoAction.cs" Link="Linked\JumpIntoAction.cs" />
+    <Compile Include="..\OpenGFN.Updater\ArgQuoter.cs" Link="Linked\ArgQuoter.cs" />
+  </ItemGroup>
+</Project>

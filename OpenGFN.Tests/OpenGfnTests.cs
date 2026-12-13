@@ -1,0 +1,601 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using OpenGFN.Background;
+using OpenGFN.Core;
+using OpenGFN.Desktop;
+using OpenGFN.Installers;
+using OpenGFN.Nvidia;
+using OpenGFN.Persistence;
+using OpenGFN.Steam;
+using OpenGFN.Updater;
+using Xunit;
+
+namespace OpenGFN.Tests
+{
+    public sealed class OpenGfnTests : IDisposable
+    {
+        private readonly string _tempRoot;
+
+        public OpenGfnTests()
+        {
+            _tempRoot = Path.Combine(Path.GetTempPath(), "OpenGFN_Tests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_tempRoot);
+            Logger.Initialize(_tempRoot);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                if (Directory.Exists(_tempRoot))
+                    Directory.Delete(_tempRoot, recursive: true);
+            }
+            catch
+            {
+            }
+        }
+
+        [Fact]
+        public void SteamDetach_DetectsSteamVariablesAndPaths()
+        {
+            Assert.True(SteamDetach.IsSteamVariable("SteamAppId"));
+            Assert.True(SteamDetach.IsSteamVariable("STEAM_COMPAT_CLIENT_INSTALL_PATH"));
+            Assert.True(SteamDetach.IsSteamVariable("LD_PRELOAD"));
+            Assert.True(SteamDetach.IsSteamVariable("FOSSILIZE_DUMP_PATH"));
+            Assert.True(SteamDetach.IsSteamVariable("__GL_SHADER_DISK_CACHE_PATH"));
+            Assert.True(SteamDetach.IsSteamVariable("DXVK_STATE_CACHE_PATH"));
+            Assert.True(SteamDetach.IsSteamVariable("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD"));
+            Assert.False(SteamDetach.IsSteamVariable("DOTNET_ROOT"));
+            Assert.False(SteamDetach.IsSteamVariable("USERPROFILE"));
+
+            Assert.True(SteamDetach.ValuePointsAtSteam(@"C:\Program Files (x86)\Steam\GameOverlayRenderer64.dll"));
+            Assert.True(SteamDetach.ValuePointsAtSteam("/home/kiosk/.steam/root"));
+            Assert.False(SteamDetach.ValuePointsAtSteam(@"I:\Apps\OpenGFN"));
+        }
+
+        [Fact]
+        public void SteamDetach_CleanPathAndApplyCleanEnvironment_PreservesHostProcessEnv()
+        {
+            const string testVar = "STEAM_TEST_HOST_PRESERVE";
+            Environment.SetEnvironmentVariable(testVar, "keep_in_host");
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    UseShellExecute = true
+                };
+                psi.EnvironmentVariables["SteamAppId"] = "12345";
+                psi.EnvironmentVariables["CUSTOM_OVERLAY"] = @"C:\Program Files (x86)\Steam\overlay.dll";
+                psi.EnvironmentVariables["SAFE_VAR"] = @"I:\Apps\OpenGFN";
+                psi.EnvironmentVariables["PATH"] =
+                    @"C:\Windows\System32;C:\Program Files (x86)\Steam;I:\Apps\Tools;C:\Valve\bin";
+
+                SteamDetach.ApplyCleanEnvironment(psi);
+
+                Assert.False(psi.UseShellExecute);
+                Assert.False(psi.EnvironmentVariables.ContainsKey("SteamAppId"));
+                Assert.False(psi.EnvironmentVariables.ContainsKey("CUSTOM_OVERLAY"));
+                Assert.False(psi.EnvironmentVariables.ContainsKey(testVar));
+                Assert.Equal(@"I:\Apps\OpenGFN", psi.EnvironmentVariables["SAFE_VAR"]);
+                Assert.Equal(@"C:\Windows\System32;I:\Apps\Tools", psi.EnvironmentVariables["PATH"]);
+                Assert.Equal("keep_in_host", Environment.GetEnvironmentVariable(testVar));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(testVar, null);
+            }
+        }
+
+        [Fact]
+        public void Settings_RoundTripAndAllNewParityOptions_Persist()
+        {
+            string dir = Path.Combine(_tempRoot, "SettingsTest");
+            Settings.Load(dir);
+
+            Assert.True(File.Exists(Settings.SettingsPath));
+            Assert.True(Settings.Current.SessionHotkeysEnabled);
+            Assert.True(Settings.Current.InstallDotNetRuntimes);
+            Assert.True(Settings.Current.EnableNvapiMaxPerf);
+
+            Settings.Current.RunStartupBatch = true;
+            Settings.Current.Steam64Enabled = true;
+            Settings.Current.SteamInputEnabled = true;
+            Settings.Current.SessionHotkeysEnabled = false;
+            Settings.Current.JumpIntoActionEnabled = true;
+            Settings.Current.JumpIntoActionTarget = "730";
+            Settings.Current.BingWallpaper = true;
+            Settings.Current.CustomWallpaperPath = @"I:\Wallpapers\custom.png";
+            Settings.Current.RegistryBackupIntervalSeconds = 10;
+            Settings.Save();
+
+            Settings.Load(dir);
+            Assert.True(Settings.Current.RunStartupBatch);
+            Assert.True(Settings.Current.Steam64Enabled);
+            Assert.True(Settings.Current.SteamInputEnabled);
+            Assert.False(Settings.Current.SessionHotkeysEnabled);
+            Assert.True(Settings.Current.JumpIntoActionEnabled);
+            Assert.Equal("730", Settings.Current.JumpIntoActionTarget);
+            Assert.True(Settings.Current.BingWallpaper);
+            Assert.Equal(@"I:\Wallpapers\custom.png", Settings.Current.CustomWallpaperPath);
+            Assert.Equal(10, Settings.Current.RegistryBackupIntervalSeconds);
+
+            File.WriteAllText(Settings.SettingsPath, "{broken_json!");
+            Settings.Load(dir);
+            Assert.False(Settings.Current.Steam64Enabled);
+        }
+
+        [Fact]
+        public void ShortcutSync_BakLifecycle_SyncsArchivesAndRestoresAcrossSessions()
+        {
+            Assert.Equal("Waterfox.lnk.bak", ShortcutSync.ToBakFileName("Waterfox.lnk"));
+            Assert.Equal("Docs.url.bak", ShortcutSync.ToBakFileName("Docs.url"));
+            Assert.Null(ShortcutSync.ToBakFileName("notes.txt"));
+            Assert.Equal("Waterfox.lnk", ShortcutSync.FromBakFileName("Waterfox.lnk.bak"));
+            Assert.Null(ShortcutSync.FromBakFileName("notes.txt.bak"));
+
+            string baseDir = Path.Combine(_tempRoot, "Persist");
+            string desktopSession1 = Path.Combine(_tempRoot, "DesktopSession1");
+            Directory.CreateDirectory(desktopSession1);
+
+            File.WriteAllText(Path.Combine(desktopSession1, "Explorer++.lnk"), "fake-lnk-bytes-v1");
+            File.WriteAllText(Path.Combine(desktopSession1, "GitHub.url"), "[InternetShortcut]\nURL=https://github.com");
+
+            using (var sync1 = new ShortcutSync(baseDir, desktopSession1))
+            {
+                File.WriteAllText(Path.Combine(sync1.StoreDirectory, "Legacy.lnk"), "legacy-bytes");
+                sync1.MigrateLegacyRawShortcuts();
+                Assert.True(File.Exists(Path.Combine(sync1.StoreDirectory, "Legacy.lnk.bak")));
+
+                sync1.RestoreSavedShortcuts();
+                Assert.True(File.Exists(Path.Combine(desktopSession1, "Legacy.lnk")));
+
+                sync1.SyncDesktopNow();
+                Assert.True(File.Exists(Path.Combine(sync1.StoreDirectory, "Explorer++.lnk.bak")));
+                Assert.True(File.Exists(Path.Combine(sync1.StoreDirectory, "GitHub.url.bak")));
+
+                File.Delete(Path.Combine(desktopSession1, "Explorer++.lnk"));
+                sync1.SyncDesktopNow();
+
+                Assert.False(File.Exists(Path.Combine(sync1.StoreDirectory, "Explorer++.lnk.bak")));
+                Assert.Contains(
+                    Directory.GetFiles(sync1.BackupDirectory, "*.bak"),
+                    f => f.EndsWith("Explorer++.lnk.bak", StringComparison.OrdinalIgnoreCase));
+            }
+
+            string desktopSession2 = Path.Combine(_tempRoot, "DesktopSession2");
+            using (var sync2 = new ShortcutSync(baseDir, desktopSession2))
+            {
+                sync2.RestoreSavedShortcuts();
+                Assert.True(File.Exists(Path.Combine(desktopSession2, "GitHub.url")));
+                Assert.True(File.Exists(Path.Combine(desktopSession2, "Legacy.lnk")));
+                Assert.False(File.Exists(Path.Combine(desktopSession2, "Explorer++.lnk")));
+            }
+        }
+
+        [Fact]
+        public async Task AppInstaller_DownloadsExtractsHandsOffSalsaSteamAndUpdates()
+        {
+            byte[] zipPayloadV1 = CreateZipWithFile("ToolA.exe", "binary-v1");
+            byte[] zipPayloadV2 = CreateZipWithFile("nested/ToolA.exe", "binary-v2");
+            byte[] exePayload = Encoding.UTF8.GetBytes("standalone-exe-v1");
+
+            var routes = new Dictionary<string, byte[]>
+            {
+                ["/toola.zip"] = zipPayloadV1,
+                ["/toolb.exe"] = exePayload
+            };
+
+            using (var server = new MiniHttpServer(routes))
+            {
+                string manifestJson = $@"[
+                  {{
+                    ""name"": ""ToolA"",
+                    ""fileExtension"": ""zip"",
+                    ""exeName"": ""ToolA.exe"",
+                    ""run"": ""false"",
+                    ""url"": ""{server.BaseUrl}/toola.zip"",
+                    ""version"": ""1.0.0""
+                  }},
+                  {{
+                    ""name"": ""ToolB"",
+                    ""fileExtension"": ""exe"",
+                    ""exeName"": ""ToolB.exe"",
+                    ""run"": ""false"",
+                    ""url"": ""{server.BaseUrl}/toolb.exe"",
+                    ""version"": ""1.0.0""
+                  }},
+                  {{
+                    ""name"": ""SalsaSteam 64-bit"",
+                    ""fileExtension"": ""exe"",
+                    ""exeName"": ""SalsaSteamStartup.exe"",
+                    ""run"": ""false"",
+                    ""url"": ""{server.BaseUrl}/salsasteam.exe"",
+                    ""version"": ""1.0.4""
+                  }}
+                ]";
+                routes["/apps.json"] = Encoding.UTF8.GetBytes(manifestJson);
+
+                string appsRoot = Path.Combine(_tempRoot, "PortableApps");
+                AppEntry salsaEntry = await AppInstaller.InstallAllAsync(
+                    appsRoot,
+                    $"{server.BaseUrl}/apps.json",
+                    customAppsJsonPath: null,
+                    useBuiltInFallback: false);
+
+                Assert.NotNull(salsaEntry);
+                Assert.Equal("SalsaSteamStartup.exe", salsaEntry.ExeName);
+
+                string toolAExe = Path.Combine(appsRoot, "ToolA", "ToolA.exe");
+                string toolBExe = Path.Combine(appsRoot, "ToolB.exe");
+                Assert.Equal("binary-v1", File.ReadAllText(toolAExe));
+                Assert.Equal("standalone-exe-v1", File.ReadAllText(toolBExe));
+
+                int hitsAfterFirstInstall = server.RequestCount;
+                await AppInstaller.InstallAllAsync(appsRoot, $"{server.BaseUrl}/apps.json", null, useBuiltInFallback: false);
+                Assert.Equal(hitsAfterFirstInstall + 1, server.RequestCount);
+
+                routes["/toola.zip"] = zipPayloadV2;
+                string customManifestPath = Path.Combine(_tempRoot, "custom.json");
+                File.WriteAllText(customManifestPath, $@"[
+                  {{
+                    ""name"": ""ToolA"",
+                    ""fileExtension"": ""zip"",
+                    ""exeName"": ""ToolA.exe"",
+                    ""run"": ""false"",
+                    ""url"": ""{server.BaseUrl}/toola.zip"",
+                    ""version"": ""2.0.0""
+                  }}
+                ]");
+
+                await AppInstaller.InstallAllAsync(appsRoot, manifestUrl: null, customManifestPath, useBuiltInFallback: false);
+                Assert.Equal("binary-v2", File.ReadAllText(Path.Combine(appsRoot, "ToolA", "nested", "ToolA.exe")));
+            }
+        }
+
+        [Fact]
+        public void HotkeyService_ClassifiesAllFourSalsaNowSessionShortcuts()
+        {
+            // Ctrl + F4 -> CloseActiveWindow
+            Assert.Equal(SessionHotkeyAction.CloseActiveWindow,
+                HotkeyService.ClassifyKeyDown(0x73, ctrlDown: true, altDown: false, shiftDown: false, winDown: false));
+
+            // Ctrl + L -> ToggleDesktop
+            Assert.Equal(SessionHotkeyAction.ToggleDesktop,
+                HotkeyService.ClassifyKeyDown(0x4C, ctrlDown: true, altDown: false, shiftDown: false, winDown: false));
+
+            // Ctrl + Tab -> SwitchWindow
+            Assert.Equal(SessionHotkeyAction.SwitchWindow,
+                HotkeyService.ClassifyKeyDown(0x09, ctrlDown: true, altDown: false, shiftDown: false, winDown: false));
+
+            // Ctrl + Win -> OpenStartMenu
+            Assert.Equal(SessionHotkeyAction.OpenStartMenu,
+                HotkeyService.ClassifyKeyDown(0x5B, ctrlDown: true, altDown: false, shiftDown: false, winDown: false));
+
+            // Negative cases (Alt+F4, Ctrl+Shift+Tab, plain L)
+            Assert.Equal(SessionHotkeyAction.None,
+                HotkeyService.ClassifyKeyDown(0x73, ctrlDown: false, altDown: true, shiftDown: false, winDown: false));
+            Assert.Equal(SessionHotkeyAction.None,
+                HotkeyService.ClassifyKeyDown(0x09, ctrlDown: true, altDown: false, shiftDown: true, winDown: false));
+            Assert.Equal(SessionHotkeyAction.None,
+                HotkeyService.ClassifyKeyDown(0x4C, ctrlDown: false, altDown: false, shiftDown: false, winDown: false));
+        }
+
+        [Fact]
+        public void NvidiaManager_AllocDwordSetting_WritesExactNvdrsMemoryLayout()
+        {
+            IntPtr ptr = NvidiaManager.AllocDwordSetting(
+                NvidiaManager.SETTING_ID_POWER_MANAGEMENT_MODE,
+                NvidiaManager.POWER_MANAGEMENT_PREFER_MAX);
+            try
+            {
+                Assert.NotEqual(IntPtr.Zero, ptr);
+                Assert.Equal(unchecked((int)NvidiaManager.NVDRS_SETTING_VER), Marshal.ReadInt32(ptr, 0));
+                Assert.Equal(unchecked((int)NvidiaManager.SETTING_ID_POWER_MANAGEMENT_MODE), Marshal.ReadInt32(ptr, NvidiaManager.OFFSET_SETTING_ID));
+                Assert.Equal(0, Marshal.ReadInt32(ptr, NvidiaManager.OFFSET_SETTING_TYPE));
+                Assert.Equal(1, Marshal.ReadInt32(ptr, NvidiaManager.OFFSET_CURRENT_VALUE));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+
+        [Fact]
+        public void SessionGuard_BrickPrevention_RemovesVdfWithLaunchOptions()
+        {
+            string cleanVdf = Path.Combine(_tempRoot, "clean_localconfig.vdf");
+            File.WriteAllText(cleanVdf, "\"UserLocalConfigStore\"\n{\n  \"Software\" { }\n}");
+            Assert.False(SessionGuard.InspectAndCleanVdfFile(cleanVdf));
+            Assert.True(File.Exists(cleanVdf));
+
+            string brickVdf = Path.Combine(_tempRoot, "brick_localconfig.vdf");
+            File.WriteAllText(brickVdf, "\"apps\"\n{\n  \"730\" { \"LaunchOptions\" \"-console -novid\" }\n}");
+            Assert.True(SessionGuard.InspectAndCleanVdfFile(brickVdf));
+            Assert.False(File.Exists(brickVdf));
+        }
+
+        [Fact]
+        public void GameSavesManager_PersistsExistingFilesAndCleansDxCache()
+        {
+            string savesRoot = Path.Combine(_tempRoot, "Game Saves");
+            string dxCache = Path.Combine(savesRoot, "DXCache");
+            Directory.CreateDirectory(dxCache);
+            File.WriteAllText(Path.Combine(dxCache, "shader.bin"), "bloat");
+
+            GameSavesManager.RemoveDxCacheBloat(savesRoot);
+            Assert.False(Directory.Exists(dxCache));
+
+            string srcGames = Path.Combine(_tempRoot, "steam_games");
+            Directory.CreateDirectory(Path.Combine(srcGames, "icons"));
+            File.WriteAllText(Path.Combine(srcGames, "icons", "app.ico"), "icon-bytes");
+
+            string persistedGames = Path.Combine(savesRoot, "games");
+            GameSavesManager.PersistExistingContentsIfNotJunction(srcGames, persistedGames);
+            Assert.Equal("icon-bytes", File.ReadAllText(Path.Combine(persistedGames, "icons", "app.ico")));
+        }
+
+        [Fact]
+        public void SalsaSteamManager_ValidatesMzPeHeaderAndMinimumSize()
+        {
+            string tinyFile = Path.Combine(_tempRoot, "tiny.exe");
+            File.WriteAllBytes(tinyFile, new byte[] { (byte)'M', (byte)'Z', 0, 0 });
+            Assert.False(SalsaSteamManager.IsValidPeExecutable(tinyFile));
+
+            string badMagic = Path.Combine(_tempRoot, "bad.exe");
+            File.WriteAllBytes(badMagic, new byte[20 * 1024]);
+            Assert.False(SalsaSteamManager.IsValidPeExecutable(badMagic));
+
+            string validPe = Path.Combine(_tempRoot, "valid.exe");
+            byte[] peBytes = new byte[20 * 1024];
+            peBytes[0] = (byte)'M';
+            peBytes[1] = (byte)'Z';
+            File.WriteAllBytes(validPe, peBytes);
+            Assert.True(SalsaSteamManager.IsValidPeExecutable(validPe));
+        }
+
+        [Fact]
+        public void DotNetInstaller_SafeExtractBlocksZipSlipAndDetectsFrameworks()
+        {
+            string zipPath = Path.Combine(_tempRoot, "runtime.zip");
+            using (FileStream fs = File.Create(zipPath))
+            using (var archive = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                ZipArchiveEntry safe = archive.CreateEntry("shared/Microsoft.NETCore.App/8.0.11/core.dll");
+                using (var w = new StreamWriter(safe.Open())) w.Write("ok");
+
+                ZipArchiveEntry win = archive.CreateEntry("shared/Microsoft.WindowsDesktop.App/8.0.11/win.dll");
+                using (var w = new StreamWriter(win.Open())) w.Write("ok");
+
+                ZipArchiveEntry asp = archive.CreateEntry("shared/Microsoft.AspNetCore.App/8.0.11/asp.dll");
+                using (var w = new StreamWriter(asp.Open())) w.Write("ok");
+
+                ZipArchiveEntry traversal = archive.CreateEntry("../../escaped.dll");
+                using (var w = new StreamWriter(traversal.Open())) w.Write("evil");
+            }
+
+            Assert.True(DotNetInstaller.IsIntactZip(zipPath));
+
+            string extractDir = Path.Combine(_tempRoot, "dotnet_extract");
+            Directory.CreateDirectory(extractDir);
+            DotNetInstaller.SafeExtractZip(zipPath, extractDir);
+
+            Assert.False(File.Exists(Path.Combine(_tempRoot, "escaped.dll")));
+            Assert.True(DotNetInstaller.IsChannelInstalled("8.0", extractDir));
+            Assert.False(DotNetInstaller.IsChannelInstalled("9.0", extractDir));
+        }
+
+        [Fact]
+        public void SilentAppInstaller_AddPathIfMissing_DeduplicatesIgnoringTrailingSlashes()
+        {
+            string p = SilentAppInstaller.AddPathIfMissing(@"C:\Windows\System32;I:\Apps\Powershell\", @"I:\Apps\Powershell");
+            Assert.Equal(@"C:\Windows\System32;I:\Apps\Powershell\", p);
+
+            string p2 = SilentAppInstaller.AddPathIfMissing(p, @"C:\Users\Kiosk\AppData\Local\Microsoft\dotnet");
+            Assert.Contains(@"Microsoft\dotnet", p2);
+        }
+
+        [Fact]
+        public void JumpIntoAction_NormalizesAppIdsAndDetectsSteamUrls()
+        {
+            Assert.Equal("steam://run/730", JumpIntoAction.NormalizeTarget("  730 "));
+            Assert.Equal("steam://run/570", JumpIntoAction.NormalizeTarget("steam://run/570"));
+            Assert.True(JumpIntoAction.IsSteamProtocolTarget("steam://run/730"));
+
+            string urlFile = Path.Combine(_tempRoot, "CS2.url");
+            File.WriteAllText(urlFile, "[InternetShortcut]\r\nURL=steam://rungameid/730\r\n");
+            Assert.True(JumpIntoAction.IsSteamProtocolTarget(urlFile));
+        }
+
+        [Fact]
+        public void StartupRunner_EnsuresDefaultBatchWithoutOverwritingUserEdits()
+        {
+            string dir = Path.Combine(_tempRoot, "BatchTest");
+            Directory.CreateDirectory(dir);
+
+            StartupRunner.EnsureBatchExists(dir);
+            string batchPath = StartupRunner.GetBatchPath(dir);
+            Assert.True(File.Exists(batchPath));
+            Assert.Contains("@echo off", File.ReadAllText(batchPath));
+
+            File.WriteAllText(batchPath, "@echo off\r\nstart https://example.com\r\n");
+            StartupRunner.EnsureBatchExists(dir);
+            Assert.Contains("https://example.com", File.ReadAllText(batchPath));
+        }
+
+        [Fact]
+        public void ArgQuoter_EscapesSpacesQuotesAndTrailingBackslashes()
+        {
+            Assert.Equal("--settings", ArgQuoter.QuoteSingle("--settings"));
+            Assert.Equal("\"\"", ArgQuoter.QuoteSingle(""));
+            Assert.Equal("\"I:\\My Apps\\apps.json\"", ArgQuoter.QuoteSingle(@"I:\My Apps\apps.json"));
+            Assert.Equal("\"C:\\My Dir\\\\\"", ArgQuoter.QuoteSingle(@"C:\My Dir\"));
+            Assert.Equal(
+                "--apps-json \"I:\\My Files\\custom apps.json\"",
+                ArgQuoter.JoinArguments(new[] { "--apps-json", @"I:\My Files\custom apps.json" }));
+        }
+
+        [Fact]
+        public void AllFiveManifests_MatchFullSalsaNowParity()
+        {
+            string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+
+            // 1. All 14 desktop apps
+            string appsPath = Path.Combine(repoRoot, "manifests", "apps.json");
+            using (FileStream fs = File.OpenRead(appsPath))
+            {
+                var apps = (List<AppEntry>)new DataContractJsonSerializer(typeof(List<AppEntry>)).ReadObject(fs);
+                Assert.Equal(14, apps.Count);
+                Assert.Equal(14, DefaultManifests.GetDefaultDesktopApps().Count);
+                Assert.Contains(apps, a => a.Name == "Waterfox");
+                Assert.Contains(apps, a => a.Name == "SalsaSteam 64-bit");
+                Assert.Contains(apps, a => a.Name == "7-Zip");
+                Assert.Contains(apps, a => a.Name == "PeaZip File Explorer Archiver");
+                Assert.Contains(apps, a => a.Name == "NVIDIA Profile Inspector");
+                Assert.Contains(apps, a => a.Name == "FDM");
+                Assert.Contains(apps, a => a.Name == "Heroic Launcher Epic Games Alternative");
+            }
+
+            // 2. Silent apps (Powershell, Open-Shell, SetUserFTA)
+            string silentPath = Path.Combine(repoRoot, "manifests", "silent-apps.json");
+            using (FileStream fs = File.OpenRead(silentPath))
+            {
+                var silent = (List<SilentAppEntry>)new DataContractJsonSerializer(typeof(List<SilentAppEntry>)).ReadObject(fs);
+                Assert.Equal(3, silent.Count);
+                Assert.Contains(silent, s => s.Name == "Powershell" && s.FileName == "pwsh");
+                Assert.Contains(silent, s => s.Name == "Open-Shell");
+                Assert.Contains(silent, s => s.Name == "SetUserFTA");
+            }
+
+            // 3. Desktop shell (Zxplorer / StartDesktop.exe)
+            string desktopPath = Path.Combine(repoRoot, "manifests", "desktop.json");
+            using (FileStream fs = File.OpenRead(desktopPath))
+            {
+                var shells = (List<DesktopShellEntry>)new DataContractJsonSerializer(typeof(List<DesktopShellEntry>)).ReadObject(fs);
+                Assert.Single(shells);
+                Assert.Equal("StartDesktop.exe", shells[0].ExeName);
+            }
+
+            // 4. Game saves paths
+            string savesPath = Path.Combine(repoRoot, "manifests", "gamesaves.json");
+            using (FileStream fs = File.OpenRead(savesPath))
+            {
+                var saves = (GameSavesConfig)new DataContractJsonSerializer(typeof(GameSavesConfig)).ReadObject(fs);
+                Assert.Equal(2, saves.Paths.Count);
+            }
+
+            // 5. All 6 registry hives + 5s interval
+            string regPath = Path.Combine(repoRoot, "manifests", "registry.json");
+            using (FileStream fs = File.OpenRead(regPath))
+            {
+                var reg = (RegistryBackupConfig)new DataContractJsonSerializer(typeof(RegistryBackupConfig)).ReadObject(fs);
+                Assert.Equal(5, reg.BackupIntervalSeconds);
+                Assert.Equal(6, reg.RegistryKeys.Count);
+            }
+        }
+
+        private static byte[] CreateZipWithFile(string entryName, string content)
+        {
+            using (var ms = new MemoryStream())
+            {
+                using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    ZipArchiveEntry entry = archive.CreateEntry(entryName);
+                    using (var writer = new StreamWriter(entry.Open(), Encoding.UTF8))
+                    {
+                        writer.Write(content);
+                    }
+                }
+                return ms.ToArray();
+            }
+        }
+
+        private sealed class MiniHttpServer : IDisposable
+        {
+            private readonly TcpListener _listener;
+            private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+            private readonly Dictionary<string, byte[]> _routes;
+            private int _requestCount;
+
+            public MiniHttpServer(Dictionary<string, byte[]> routes)
+            {
+                _routes = routes;
+                _listener = new TcpListener(IPAddress.Loopback, 0);
+                _listener.Start();
+                int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+                BaseUrl = $"http://127.0.0.1:{port}";
+                _ = Task.Run(AcceptLoopAsync);
+            }
+
+            public string BaseUrl { get; }
+            public int RequestCount => Volatile.Read(ref _requestCount);
+
+            private async Task AcceptLoopAsync()
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    TcpClient client;
+                    try
+                    {
+                        client = await _listener.AcceptTcpClientAsync(_cts.Token);
+                    }
+                    catch
+                    {
+                        break;
+                    }
+
+                    _ = Task.Run(async () =>
+                    {
+                        using (client)
+                        using (NetworkStream stream = client.GetStream())
+                        using (var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, leaveOpen: true))
+                        {
+                            string requestLine = await reader.ReadLineAsync();
+                            if (string.IsNullOrEmpty(requestLine))
+                                return;
+
+                            while (!string.IsNullOrEmpty(await reader.ReadLineAsync())) { }
+
+                            Interlocked.Increment(ref _requestCount);
+                            string[] parts = requestLine.Split(' ');
+                            string path = parts.Length > 1 ? parts[1] : "/";
+
+                            if (_routes.TryGetValue(path, out byte[] body))
+                            {
+                                string header =
+                                    $"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
+                                byte[] headerBytes = Encoding.ASCII.GetBytes(header);
+                                await stream.WriteAsync(headerBytes, 0, headerBytes.Length);
+                                await stream.WriteAsync(body, 0, body.Length);
+                            }
+                            else
+                            {
+                                byte[] notFound = Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                                await stream.WriteAsync(notFound, 0, notFound.Length);
+                            }
+                        }
+                    });
+                }
+            }
+
+            public void Dispose()
+            {
+                _cts.Cancel();
+                _listener.Stop();
+                _cts.Dispose();
+            }
+        }
+    }
+}

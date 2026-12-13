@@ -1,0 +1,114 @@
+[
+  {
+    "name": "System Informer",
+    "fileExtension": "zip",
+    "exeName": "systeminformer.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/zips/System.Informer.zip",
+    "version": "1.0.0"
+  },
+  {
+    "name": "Explorer++",
+    "fileExtension": "zip",
+    "exeName": "Explorer++.exe",
+    "run": "false",
+    "url": "https://download.explorerplusplus.com/stable/1.4.0/explorerpp_x64.zip",
+    "version": "1.4.0"
+  },
+  {
+    "name": "7-Zip",
+    "fileExtension": "zip",
+    "exeName": "7zFM.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/zipsV2/7-Zip.zip",
+    "version": "2026.09.03"
+  },
+  {
+    "name": "Notepad++",
+    "fileExtension": "zip",
+    "exeName": "notepad++.exe",
+    "run": "false",
+    "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.7.5/npp.8.7.5.portable.x64.zip",
+    "version": "8.7.5"
+  },
+  {
+    "name": "FDM",
+    "fileExtension": "zip",
+    "exeName": "fdm.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/zips/FDM.zip",
+    "version": "1.0.0"
+  },
+  {
+    "name": "Roblox Cursor Fix",
+    "fileExtension": "exe",
+    "exeName": "Roblox Cursor Fix.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/exes/CursorFixRobloxWorking6/RobloxCursorFix.exe",
+    "version": "1.0.1"
+  },
+  {
+    "name": "GameManager",
+    "fileExtension": "exe",
+    "exeName": "GameManager.exe",
+    "run": "false",
+    "url": "https://savegfn.geforcenowspecs.cloud/Game%20Manager.exe",
+    "version": "1.0.0"
+  },
+  {
+    "name": "PeaZip File Explorer Archiver",
+    "fileExtension": "zip",
+    "exeName": "PeaZip File Explorer Archiver.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/zips/PeaZip.zip",
+    "version": "1.0.0"
+  },
+  {
+    "name": "CloudStore",
+    "fileExtension": "zip",
+    "exeName": "CloudStore.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/zips/CloudStore.zip",
+    "version": "1.0.0"
+  },
+  {
+    "name": "NVIDIA Profile Inspector",
+    "fileExtension": "zip",
+    "exeName": "nvidiaProfileInspector.exe",
+    "run": "false",
+    "url": "https://github.com/Orbmu2k/nvidiaProfileInspector/releases/latest/download/nvidiaProfileInspector.zip",
+    "version": "2.4.0"
+  },
+  {
+    "name": "Waterfox",
+    "fileExtension": "zip",
+    "exeName": "waterfox.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/zips/Waterfox.zip",
+    "version": "1.0.1"
+  },
+  {
+    "name": "EZManifest",
+    "fileExtension": "zip",
+    "exeName": "EZManifest.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/EZManifest/EZManifest-1.2.3.zip",
+    "version": "1.2.3"
+  },
+  {
+    "name": "Heroic Launcher Epic Games Alternative",
+    "fileExtension": "exe",
+    "exeName": "HeroicLauncherSalsaNOW.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/exes/HeroicLauncherSalsaNOW.exe",
+    "version": "1.0.0"
+  },
+  {
+    "name": "SalsaSteam 64-bit",
+    "fileExtension": "exe",
+    "exeName": "SalsaSteamStartup.exe",
+    "run": "false",
+    "url": "https://salsanowfiles.work/exes/SalsaSteamStartup.exe",
+    "version": "1.0.4"
+  }
+]
