@@ -13,7 +13,7 @@ namespace OpenGFN.Core
         public static string SettingsPath { get; private set; }
 
         [DataMember(Name = "settingsSchemaVersion")]
-        public int SettingsSchemaVersion { get; set; } = 2;
+        public int SettingsSchemaVersion { get; set; } = 3;
 
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
@@ -74,6 +74,18 @@ namespace OpenGFN.Core
         [DataMember(Name = "registryBackupIntervalSeconds")]
         public int RegistryBackupIntervalSeconds { get; set; } = 5;
 
+        [DataMember(Name = "googleDriveAutoBackupEnabled")]
+        public bool GoogleDriveAutoBackupEnabled { get; set; } = true;
+
+        [DataMember(Name = "googleDriveRestoreOnBoot")]
+        public bool GoogleDriveRestoreOnBoot { get; set; } = false;
+
+        [DataMember(Name = "googleDriveBackupIntervalMinutes")]
+        public int GoogleDriveBackupIntervalMinutes { get; set; } = 5;
+
+        [DataMember(Name = "googleDriveSnapshotsToKeep")]
+        public int GoogleDriveSnapshotsToKeep { get; set; } = 5;
+
         [OnDeserializing]
         private void OnDeserializing(StreamingContext context)
         {
@@ -84,6 +96,10 @@ namespace OpenGFN.Core
             EnableNvapiMaxPerf = true;
             AutoHideConsole = true;
             RegistryBackupIntervalSeconds = 5;
+            GoogleDriveAutoBackupEnabled = true;
+            GoogleDriveRestoreOnBoot = false;
+            GoogleDriveBackupIntervalMinutes = 5;
+            GoogleDriveSnapshotsToKeep = 5;
             AppsManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/apps.json";
             SilentAppsManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/silent-apps.json";
             DesktopManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/desktop.json";
@@ -135,6 +151,17 @@ namespace OpenGFN.Core
                 loaded.InstallDotNetRuntimes = true;
                 loaded.EnableNvapiMaxPerf = true;
                 loaded.SettingsSchemaVersion = 2;
+                changed = true;
+            }
+
+            if (loaded.SettingsSchemaVersion < 3)
+            {
+                loaded.GoogleDriveAutoBackupEnabled = true;
+                if (loaded.GoogleDriveBackupIntervalMinutes <= 0)
+                    loaded.GoogleDriveBackupIntervalMinutes = 5;
+                if (loaded.GoogleDriveSnapshotsToKeep < 3 || loaded.GoogleDriveSnapshotsToKeep > 5)
+                    loaded.GoogleDriveSnapshotsToKeep = 5;
+                loaded.SettingsSchemaVersion = 3;
                 changed = true;
             }
 

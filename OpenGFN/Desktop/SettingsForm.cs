@@ -5,7 +5,9 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
+using OpenGFN.Cloud;
 using OpenGFN.Core;
 using OpenGFN.Installers;
 using OpenGFN.Persistence;
@@ -49,6 +51,19 @@ namespace OpenGFN.Desktop
         private TextBox _txtCustomAppExe;
         private TextBox _txtCustomAppUrl;
         private ComboBox _cmbCustomAppType;
+
+        private TextBox _txtGDriveClientId;
+        private TextBox _txtGDriveClientSecret;
+        private CheckBox _chkGDriveAutoBackup;
+        private CheckBox _chkGDriveRestoreOnBoot;
+        private ComboBox _cmbGDriveKeepCount;
+        private Label _lblGDriveStatus;
+        private Label _lblGDriveActivity;
+        private Button _btnGDriveConnect;
+        private Button _btnGDriveDisconnect;
+        private Button _btnGDriveBackupNow;
+        private Button _btnGDriveRestore;
+        private readonly CancellationTokenSource _formCts = new CancellationTokenSource();
 
         public SettingsForm(string baseDirectory)
         {
@@ -99,7 +114,8 @@ namespace OpenGFN.Desktop
                 BuildOverviewPage(),
                 BuildEnginePage(),
                 BuildWallpaperPage(),
-                BuildStartupAndAppsPage()
+                BuildStartupAndAppsPage(),
+                BuildCloudBackupPage()
             };
 
             foreach (Panel p in _pages)
@@ -114,7 +130,8 @@ namespace OpenGFN.Desktop
                 "⚡  Quick Actions",
                 "🎮  Engine && Gaming",
                 "🎨  Wallpaper Studio",
-                "🚀  Startup && Apps"
+                "🚀  Startup && Apps",
+                "☁  Cloud Backup"
             };
             _navButtons = new Button[navLabels.Length];
             for (int i = 0; i < navLabels.Length; i++)
@@ -176,6 +193,11 @@ namespace OpenGFN.Desktop
             footerBar.Controls.Add(btnSave);
 
             Controls.AddRange(new Control[] { topStripe, header, sidebar, contentHost, footerBar });
+            FormClosed += (s, e) =>
+            {
+                try { _formCts.Cancel(); } catch { }
+                _formCts.Dispose();
+            };
             SelectPage(0);
         }
 
@@ -854,6 +876,279 @@ namespace OpenGFN.Desktop
             return btn;
         }
 
+        private Panel BuildCloudBackupPage()
+        {
+            var page = new Panel();
+            GoogleDriveTokenStore store = GoogleDriveAuth.LoadStore(_baseDirectory);
+
+            var lblSec1 = CreateSectionLabel("Google Drive Cloud Sync (OAuth2 via Waterfox)", new Point(20, 14));
+
+            _lblGDriveStatus = new Label
+            {
+                Location = new Point(22, 42),
+                Size = new Size(540, 20),
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+                ForeColor = TextMuted
+            };
+
+            var lblClientId = new Label
+            {
+                Text = "OAuth Client ID (Desktop App):",
+                Location = new Point(22, 70),
+                AutoSize = true,
+                ForeColor = TextMuted
+            };
+            _txtGDriveClientId = CreateTextBox(store.ClientId, new Point(22, 90), 262);
+
+            var lblClientSecret = new Label
+            {
+                Text = "Client Secret (optional):",
+                Location = new Point(296, 70),
+                AutoSize = true,
+                ForeColor = TextMuted
+            };
+            _txtGDriveClientSecret = CreateTextBox(store.ClientSecret, new Point(296, 90), 260);
+            _txtGDriveClientSecret.UseSystemPasswordChar = true;
+
+            _btnGDriveConnect = CreatePrimaryButton("🔗  Connect Google Drive", new Point(22, 124), new Size(262, 36));
+            _btnGDriveConnect.Click += async (s, e) =>
+            {
+                string cid = _txtGDriveClientId.Text.Trim();
+                string csec = _txtGDriveClientSecret.Text.Trim();
+                if (string.IsNullOrWhiteSpace(cid))
+                {
+                    MessageBox.Show(
+                        "Enter your Google Cloud Desktop OAuth Client ID first (scope: drive.file).\n\nTokens are saved in plain JSON under I:\\Apps\\GFNUnchained\\gdrive-auth.json so future GFN sessions refresh silently.",
+                        "GFN Unchained — Google Drive",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+
+                SetGDriveButtonsBusy(true, "Waiting for Google sign-in in Waterfox...");
+                try
+                {
+                    await GoogleDriveAuth.ConnectAsync(_baseDirectory, cid, csec, _formCts.Token);
+                    _lblGDriveActivity.Text = "Connected! Refresh token saved for future GFN sessions.";
+                }
+                catch (OperationCanceledException)
+                {
+                    _lblGDriveActivity.Text = "Google sign-in cancelled.";
+                }
+                catch (Exception ex)
+                {
+                    _lblGDriveActivity.Text = $"Connect failed: {ex.Message}";
+                    MessageBox.Show($"Google Drive connection failed:\n{ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                finally
+                {
+                    RefreshGDriveUiState();
+                }
+            };
+
+            _btnGDriveDisconnect = CreateCardButton("🔌  Disconnect", new Point(296, 124), new Size(260, 36));
+            _btnGDriveDisconnect.Click += async (s, e) =>
+            {
+                DialogResult confirm = MessageBox.Show(
+                    "Disconnect Google Drive and clear saved tokens from this workspace?",
+                    "GFN Unchained — Disconnect Drive",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes)
+                    return;
+
+                SetGDriveButtonsBusy(true, "Disconnecting Google Drive...");
+                try
+                {
+                    await GoogleDriveAuth.DisconnectAsync(_baseDirectory);
+                    _lblGDriveActivity.Text = "Disconnected from Google Drive.";
+                }
+                finally
+                {
+                    RefreshGDriveUiState();
+                }
+            };
+
+            var lblSec2 = CreateSectionLabel("Auto-Backup && Versioning", new Point(20, 174));
+
+            _chkGDriveAutoBackup = new CheckBox
+            {
+                Text = "Enable Auto-Backup (every 5 min for changed saves + final sync on Shutdown)",
+                Checked = Settings.Current.GoogleDriveAutoBackupEnabled,
+                Location = new Point(22, 204),
+                AutoSize = true
+            };
+
+            _chkGDriveRestoreOnBoot = new CheckBox
+            {
+                Text = "Auto-Restore missing or newer saves && configs from Drive on boot",
+                Checked = Settings.Current.GoogleDriveRestoreOnBoot,
+                Location = new Point(22, 232),
+                AutoSize = true
+            };
+
+            var lblKeep = new Label
+            {
+                Text = "Rolling snapshots per game (plus latest.zip):",
+                Location = new Point(22, 266),
+                AutoSize = true,
+                ForeColor = TextMuted
+            };
+            _cmbGDriveKeepCount = new ComboBox
+            {
+                Location = new Point(282, 262),
+                Width = 68,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = InputBg,
+                ForeColor = Color.White
+            };
+            _cmbGDriveKeepCount.Items.AddRange(new object[] { "3", "4", "5" });
+            int keep = GoogleDriveBackupService.ClampSnapshotRetention(Settings.Current.GoogleDriveSnapshotsToKeep);
+            _cmbGDriveKeepCount.SelectedItem = keep.ToString();
+
+            _btnGDriveBackupNow = CreateCardButton("⬆  Backup Now", new Point(22, 300), new Size(262, 40));
+            _btnGDriveBackupNow.Click += async (s, e) =>
+            {
+                SaveCloudPreferencesOnly();
+                SetGDriveButtonsBusy(true, "Zipping && uploading changed saves and configs...");
+                try
+                {
+                    BackupRunResult res = await GoogleDriveBackupService.BackupAsync(_baseDirectory, force: true, _formCts.Token);
+                    _lblGDriveActivity.Text = res.UploadedTargets > 0
+                        ? $"Backed up {res.UploadedTargets} target(s) ({BootProfiler.FormatSizeWithGb(res.TotalUploadedBytes)})."
+                        : "Nothing to back up yet (no config or save files found).";
+                }
+                catch (Exception ex)
+                {
+                    _lblGDriveActivity.Text = $"Backup failed: {ex.Message}";
+                    MessageBox.Show($"Google Drive backup failed:\n{ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                finally
+                {
+                    RefreshGDriveUiState();
+                }
+            };
+
+            _btnGDriveRestore = CreateCardButton("⬇  Restore from Drive", new Point(296, 300), new Size(260, 40));
+            _btnGDriveRestore.Click += async (s, e) =>
+            {
+                DialogResult choice = MessageBox.Show(
+                    "Click YES to restore only missing or newer files from Google Drive.\n" +
+                    "Click NO to overwrite ALL local configs and saves with latest.zip from Drive.\n" +
+                    "Click CANCEL to abort.",
+                    "GFN Unchained — Restore from Google Drive",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Question);
+                if (choice == DialogResult.Cancel)
+                    return;
+
+                bool onlyMissingOrOlder = (choice == DialogResult.Yes);
+                SetGDriveButtonsBusy(true, "Downloading latest snapshots from Google Drive...");
+                try
+                {
+                    RestoreRunResult res = await GoogleDriveBackupService.RestoreAsync(_baseDirectory, onlyMissingOrOlder, _formCts.Token);
+                    if (res.RestoredFiles > 0)
+                        Settings.Load(_baseDirectory);
+
+                    _lblGDriveActivity.Text = $"Restored {res.RestoredFiles} file(s) across {res.RestoredTargets} target(s) ({res.SkippedFiles} skipped).";
+                    MessageBox.Show(
+                        $"Restore complete:\n• {res.RestoredFiles} file(s) restored across {res.RestoredTargets} target(s)\n• {res.SkippedFiles} file(s) skipped",
+                        "GFN Unchained — Google Drive",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    _lblGDriveActivity.Text = $"Restore failed: {ex.Message}";
+                    MessageBox.Show($"Google Drive restore failed:\n{ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                finally
+                {
+                    RefreshGDriveUiState();
+                }
+            };
+
+            _lblGDriveActivity = new Label
+            {
+                Text = "Backs up settings, custom-apps, StartupBatch, Registry *.reg, *.lnk.bak && Game Saves (skips PortableApps).",
+                Location = new Point(22, 350),
+                Size = new Size(540, 44),
+                Font = new Font("Segoe UI", 8.4f),
+                ForeColor = TextMuted
+            };
+
+            page.Controls.AddRange(new Control[]
+            {
+                lblSec1, _lblGDriveStatus,
+                lblClientId, _txtGDriveClientId, lblClientSecret, _txtGDriveClientSecret,
+                _btnGDriveConnect, _btnGDriveDisconnect,
+                lblSec2, _chkGDriveAutoBackup, _chkGDriveRestoreOnBoot,
+                lblKeep, _cmbGDriveKeepCount,
+                _btnGDriveBackupNow, _btnGDriveRestore, _lblGDriveActivity
+            });
+
+            RefreshGDriveUiState();
+            return page;
+        }
+
+        private void SetGDriveButtonsBusy(bool busy, string statusText)
+        {
+            _btnGDriveConnect.Enabled = !busy;
+            _btnGDriveDisconnect.Enabled = !busy;
+            _btnGDriveBackupNow.Enabled = !busy;
+            _btnGDriveRestore.Enabled = !busy;
+            if (!string.IsNullOrEmpty(statusText))
+                _lblGDriveActivity.Text = statusText;
+        }
+
+        private void RefreshGDriveUiState()
+        {
+            GoogleDriveTokenStore store = GoogleDriveAuth.LoadStore(_baseDirectory);
+            bool connected = store.HasRefreshToken && !string.IsNullOrWhiteSpace(store.ClientId);
+            string lastBackup = GoogleDriveBackupService.GetLastBackupDisplay(_baseDirectory);
+
+            if (connected)
+            {
+                string who = string.IsNullOrWhiteSpace(store.AccountEmail) ? "Connected Account" : store.AccountEmail;
+                _lblGDriveStatus.Text = $"●  Connected: {who}   |   Last backup: {lastBackup}";
+                _lblGDriveStatus.ForeColor = Emerald;
+            }
+            else
+            {
+                _lblGDriveStatus.Text = $"○  Not connected   |   Last backup: {lastBackup}";
+                _lblGDriveStatus.ForeColor = TextMuted;
+            }
+
+            _btnGDriveConnect.Enabled = true;
+            _btnGDriveConnect.Text = connected ? "🔄  Reconnect Drive" : "🔗  Connect Google Drive";
+            _btnGDriveDisconnect.Enabled = connected;
+            _btnGDriveBackupNow.Enabled = connected;
+            _btnGDriveRestore.Enabled = connected;
+        }
+
+        private void SaveCloudPreferencesOnly()
+        {
+            Settings.Current.GoogleDriveAutoBackupEnabled = _chkGDriveAutoBackup.Checked;
+            Settings.Current.GoogleDriveRestoreOnBoot = _chkGDriveRestoreOnBoot.Checked;
+            if (_cmbGDriveKeepCount.SelectedItem != null &&
+                int.TryParse(_cmbGDriveKeepCount.SelectedItem.ToString(), out int keep))
+            {
+                Settings.Current.GoogleDriveSnapshotsToKeep = GoogleDriveBackupService.ClampSnapshotRetention(keep);
+            }
+            Settings.Save();
+
+            GoogleDriveTokenStore store = GoogleDriveAuth.LoadStore(_baseDirectory);
+            string cid = _txtGDriveClientId.Text.Trim();
+            string csec = _txtGDriveClientSecret.Text.Trim();
+            if (!string.Equals(store.ClientId, cid, StringComparison.Ordinal) ||
+                !string.Equals(store.ClientSecret, csec, StringComparison.Ordinal))
+            {
+                store.ClientId = cid;
+                store.ClientSecret = csec;
+                GoogleDriveAuth.SaveStore(_baseDirectory, store);
+            }
+        }
+
         private void SaveSettings()
         {
             Settings.Current.Steam64Enabled = _chkSteam64.Checked;
@@ -869,7 +1164,7 @@ namespace OpenGFN.Desktop
             Settings.Current.CustomWallpaperPath = _rbCustomWall.Checked ? _txtWallpaperPath.Text.Trim() : string.Empty;
 
             Settings.Current.RunStartupBatch = _chkStartupBatch.Checked;
-            Settings.Save();
+            SaveCloudPreferencesOnly();
 
             SteamManager.ApplySteamInputPreference(Settings.Current.SteamInputEnabled);
 

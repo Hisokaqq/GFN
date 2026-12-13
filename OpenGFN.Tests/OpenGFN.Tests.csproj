@@ -36,6 +36,9 @@
     <Compile Include="..\OpenGFN\Persistence\GameSavesManager.cs" Link="Linked\GameSavesManager.cs" />
     <Compile Include="..\OpenGFN\Background\SessionGuard.cs" Link="Linked\SessionGuard.cs" />
     <Compile Include="..\OpenGFN\Background\JumpIntoAction.cs" Link="Linked\JumpIntoAction.cs" />
+    <Compile Include="..\OpenGFN\Cloud\GoogleDriveAuth.cs" Link="Linked\GoogleDriveAuth.cs" />
+    <Compile Include="..\OpenGFN\Cloud\GoogleDriveClient.cs" Link="Linked\GoogleDriveClient.cs" />
+    <Compile Include="..\OpenGFN\Cloud\GoogleDriveBackupService.cs" Link="Linked\GoogleDriveBackupService.cs" />
     <Compile Include="..\OpenGFN.Updater\ArgQuoter.cs" Link="Linked\ArgQuoter.cs" />
   </ItemGroup>
 </Project>

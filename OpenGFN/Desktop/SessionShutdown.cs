@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenGFN.Cloud;
 using OpenGFN.Core;
 using OpenGFN.Persistence;
 using OpenGFN.Steam;
@@ -45,6 +46,24 @@ namespace OpenGFN.Desktop
             catch (Exception ex)
             {
                 Logger.Warn($"Final registry flush error: {ex.Message}");
+            }
+
+            if (Settings.Current.GoogleDriveAutoBackupEnabled && GoogleDriveAuth.IsConnected(baseDirectory))
+            {
+                try
+                {
+                    Logger.Info("Running final Google Drive backup before session exit...");
+                    using (var driveCts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+                    {
+                        await Task.WhenAny(
+                            GoogleDriveBackupService.BackupAsync(baseDirectory, force: false, driveCts.Token),
+                            Task.Delay(20000));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"Final Google Drive backup skipped: {ex.Message}");
+                }
             }
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))

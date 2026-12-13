@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization.Json;
@@ -12,6 +13,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenGFN.Background;
+using OpenGFN.Cloud;
 using OpenGFN.Core;
 using OpenGFN.Desktop;
 using OpenGFN.Installers;
@@ -130,18 +132,23 @@ namespace OpenGFN.Tests
                 "{\"runStartupBatch\":false,\"steamInputEnabled\":true,\"bingWallpaper\":false}");
 
             Settings.Load(dir);
-            Assert.Equal(2, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(3, Settings.Current.SettingsSchemaVersion);
             Assert.True(Settings.Current.AutoHideConsole);
             Assert.True(Settings.Current.SessionHotkeysEnabled);
             Assert.True(Settings.Current.InstallDotNetRuntimes);
             Assert.True(Settings.Current.EnableNvapiMaxPerf);
             Assert.True(Settings.Current.SteamInputEnabled);
+            Assert.True(Settings.Current.GoogleDriveAutoBackupEnabled);
+            Assert.Equal(5, Settings.Current.GoogleDriveBackupIntervalMinutes);
+            Assert.Equal(5, Settings.Current.GoogleDriveSnapshotsToKeep);
 
-            // Once upgraded to schema v2, an explicit user opt-out MUST persist
+            // Once upgraded to schema v3, explicit user opt-outs MUST persist
             Settings.Current.AutoHideConsole = false;
+            Settings.Current.GoogleDriveAutoBackupEnabled = false;
             Settings.Save();
             Settings.Load(dir);
             Assert.False(Settings.Current.AutoHideConsole);
+            Assert.False(Settings.Current.GoogleDriveAutoBackupEnabled);
         }
 
         [Fact]
@@ -657,6 +664,367 @@ namespace OpenGFN.Tests
                 new[] { "--detach-trampoline", "--apps-json", @"I:\My Apps\custom.json" });
 
             Assert.Equal("\"I:\\Apps\\GFN Unchained\\GFNUnchained.exe\" --detached --apps-json \"I:\\My Apps\\custom.json\"", cmd);
+        }
+
+        [Fact]
+        public async Task GoogleDriveAuth_PersistsPlainJsonRefreshTokenAndRefreshesSilently()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "gfn_gdauth_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                string verifier = GoogleDriveAuth.CreateCodeVerifier();
+                string challenge = GoogleDriveAuth.CreateCodeChallenge(verifier);
+                string authUrl = GoogleDriveAuth.BuildAuthorizationUrl("my-client-id", "http://127.0.0.1:54321/callback/", challenge, "state123");
+
+                Assert.Contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file", authUrl);
+                Assert.Contains("access_type=offline", authUrl);
+                Assert.Contains("code_challenge_method=S256", authUrl);
+
+                GoogleDriveAuth.SaveStore(tempDir, new GoogleDriveTokenStore
+                {
+                    ClientId = "my-client-id",
+                    ClientSecret = "my-secret",
+                    RefreshToken = "refresh-xyz",
+                    AccessToken = "expired-token",
+                    ExpiresAtUtc = DateTime.UtcNow.AddMinutes(-10).ToString("O"),
+                    AccountEmail = "gamer@example.com"
+                });
+
+                // Must be stored as plain JSON without DPAPI so future GFN VMs can read it.
+                string rawJson = File.ReadAllText(GoogleDriveAuth.GetAuthFilePath(tempDir));
+                Assert.Contains("refresh-xyz", rawJson);
+                Assert.True(GoogleDriveAuth.IsConnected(tempDir));
+
+                var handler = new FakeGoogleDriveHandler();
+                using (var http = new HttpClient(handler))
+                {
+                    string freshToken = await GoogleDriveAuth.GetValidAccessTokenAsync(
+                        tempDir,
+                        CancellationToken.None,
+                        "https://mock.local/token",
+                        http);
+
+                    Assert.Equal("fresh-access-token-1", freshToken);
+                    Assert.Equal(1, handler.TokenRefreshCount);
+
+                    // Second call uses cached fresh access token without hitting token endpoint again.
+                    string cachedToken = await GoogleDriveAuth.GetValidAccessTokenAsync(
+                        tempDir,
+                        CancellationToken.None,
+                        "https://mock.local/token",
+                        http);
+                    Assert.Equal("fresh-access-token-1", cachedToken);
+                    Assert.Equal(1, handler.TokenRefreshCount);
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        [Fact]
+        public async Task GoogleDriveBackup_ExcludesPortableApps_VersionsSnapshots_AndRestoresMissingOrNewer()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "gfn_gdbackup_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                Directory.CreateDirectory(Path.Combine(tempDir, "PortableApps", "Waterfox"));
+                Directory.CreateDirectory(Path.Combine(tempDir, "Registry"));
+                Directory.CreateDirectory(Path.Combine(tempDir, "RegistryBackups"));
+                Directory.CreateDirectory(Path.Combine(tempDir, "DesktopShortcuts"));
+                Directory.CreateDirectory(Path.Combine(tempDir, "Game Saves", "Cyberpunk2077"));
+                Directory.CreateDirectory(Path.Combine(tempDir, "Game Saves", "DXCache"));
+
+                File.WriteAllText(Path.Combine(tempDir, "settings.json"), "{\"googleDriveAutoBackupEnabled\":true}");
+                File.WriteAllText(Path.Combine(tempDir, "custom-apps.json"), "[]");
+                File.WriteAllText(Path.Combine(tempDir, "StartupBatch.bat"), "echo hi");
+                File.WriteAllText(Path.Combine(tempDir, "Registry", "Custom.reg"), "REGEDIT4");
+                File.WriteAllText(Path.Combine(tempDir, "RegistryBackups", "Software.reg"), "REGEDIT4");
+                File.WriteAllText(Path.Combine(tempDir, "DesktopShortcuts", "Hub.lnk.bak"), "shortcut");
+                File.WriteAllText(Path.Combine(tempDir, "PortableApps", "Waterfox", "waterfox.exe"), "HUGE_BINARY");
+                File.WriteAllText(Path.Combine(tempDir, "Game Saves", "Cyberpunk2077", "save01.dat"), "v1-save");
+                File.WriteAllText(Path.Combine(tempDir, "Game Saves", "DXCache", "shader.bin"), "cache-bloat");
+
+                // Verify allowlist skips PortableApps and DXCache
+                List<BackupFileSpec> profileFiles = GoogleDriveBackupService.CollectProfileFiles(tempDir);
+                Assert.Contains(profileFiles, f => f.ArchiveRelativePath.Equals("settings.json", StringComparison.OrdinalIgnoreCase));
+                Assert.Contains(profileFiles, f => f.ArchiveRelativePath.EndsWith("Software.reg", StringComparison.OrdinalIgnoreCase));
+                Assert.Contains(profileFiles, f => f.ArchiveRelativePath.EndsWith("Hub.lnk.bak", StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(profileFiles, f => f.ArchiveRelativePath.IndexOf("PortableApps", StringComparison.OrdinalIgnoreCase) >= 0);
+
+                Dictionary<string, List<BackupFileSpec>> gameTargets = GoogleDriveBackupService.CollectGameSaveTargets(tempDir);
+                Assert.True(gameTargets.ContainsKey("Cyberpunk2077"));
+                Assert.False(gameTargets.ContainsKey("DXCache"));
+
+                // Persist mock auth store
+                GoogleDriveAuth.SaveStore(tempDir, new GoogleDriveTokenStore
+                {
+                    ClientId = "cid",
+                    RefreshToken = "rt",
+                    AccessToken = "valid-token",
+                    ExpiresAtUtc = DateTime.UtcNow.AddHours(1).ToString("O")
+                });
+
+                var handler = new FakeGoogleDriveHandler();
+                using (var http = new HttpClient(handler))
+                {
+                    var driveClient = new GoogleDriveClient(http, "https://mock.local/drive/v3", "https://mock.local/upload/drive/v3");
+
+                    // 1. Initial backup uploads both Profile and Cyberpunk2077
+                    BackupRunResult run1 = await GoogleDriveBackupService.BackupAsync(
+                        tempDir, force: false, CancellationToken.None, snapshotsToKeepOverride: 3, driveClient: driveClient);
+                    Assert.Equal(2, run1.UploadedTargets);
+                    Assert.Equal(0, run1.SkippedTargets);
+
+                    // 2. Second backup with no file changes skips both targets
+                    BackupRunResult run2 = await GoogleDriveBackupService.BackupAsync(
+                        tempDir, force: false, CancellationToken.None, snapshotsToKeepOverride: 3, driveClient: driveClient);
+                    Assert.Equal(0, run2.UploadedTargets);
+                    Assert.Equal(2, run2.SkippedTargets);
+
+                    // 3. Modify Cyberpunk2077 save 3 times to test incremental upload, PATCH latest.zip, and rolling pruning (keep 3)
+                    string savePath = Path.Combine(tempDir, "Game Saves", "Cyberpunk2077", "save01.dat");
+                    for (int i = 2; i <= 4; i++)
+                    {
+                        File.WriteAllText(savePath, $"v{i}-save-data-{new string('x', i)}");
+                        File.SetLastWriteTimeUtc(savePath, DateTime.UtcNow.AddSeconds(i * 10));
+                        BackupRunResult r = await GoogleDriveBackupService.BackupAsync(
+                            tempDir, force: false, CancellationToken.None, snapshotsToKeepOverride: 3, driveClient: driveClient);
+                        Assert.Equal(1, r.UploadedTargets);
+                        Assert.Equal(1, r.SkippedTargets);
+                    }
+
+                    Assert.True(handler.PatchCount >= 3);
+                    Assert.True(handler.DeleteCount >= 1);
+
+                    // 4. Delete save locally & make StartupBatch newer locally, then run boot restore (onlyIfMissingOrOlder: true)
+                    File.Delete(savePath);
+                    string batchPath = Path.Combine(tempDir, "StartupBatch.bat");
+                    File.WriteAllText(batchPath, "echo newer-local");
+                    File.SetLastWriteTimeUtc(batchPath, DateTime.UtcNow.AddHours(2));
+
+                    RestoreRunResult restore = await GoogleDriveBackupService.RestoreAsync(
+                        tempDir, onlyIfMissingOrOlder: true, CancellationToken.None, driveClient: driveClient);
+
+                    Assert.True(File.Exists(savePath));
+                    Assert.Equal("v4-save-data-xxxx", File.ReadAllText(savePath));
+                    Assert.Equal("echo newer-local", File.ReadAllText(batchPath));
+                    Assert.True(restore.RestoredFiles >= 1);
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private sealed class FakeGoogleDriveHandler : HttpMessageHandler
+        {
+            private readonly Dictionary<string, FakeDriveRecord> _items = new Dictionary<string, FakeDriveRecord>();
+            private int _nextId = 1;
+            public int TokenRefreshCount { get; private set; }
+            public int PatchCount { get; private set; }
+            public int DeleteCount { get; private set; }
+
+            private sealed class FakeDriveRecord
+            {
+                public string Id;
+                public string Name;
+                public string MimeType;
+                public string ParentId;
+                public byte[] Data;
+                public DateTime ModifiedUtc;
+            }
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                string path = request.RequestUri.AbsolutePath;
+                string query = Uri.UnescapeDataString(request.RequestUri.Query ?? string.Empty);
+
+                if (path == "/token")
+                {
+                    TokenRefreshCount++;
+                    string json = $"{{\"access_token\":\"fresh-access-token-{TokenRefreshCount}\",\"expires_in\":3600}}";
+                    return JsonResponse(HttpStatusCode.OK, json);
+                }
+
+                // Download media
+                if (request.Method == HttpMethod.Get && query.Contains("alt=media") && path.StartsWith("/drive/v3/files/"))
+                {
+                    string id = path.Substring("/drive/v3/files/".Length);
+                    if (_items.TryGetValue(id, out FakeDriveRecord rec))
+                    {
+                        var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(rec.Data ?? Array.Empty<byte>()) };
+                        return resp;
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                }
+
+                // List files / folders
+                if (request.Method == HttpMethod.Get && path == "/drive/v3/files")
+                {
+                    string q = ExtractQueryParam(request.RequestUri.Query, "q");
+                    IEnumerable<FakeDriveRecord> matches = _items.Values;
+
+                    if (q.Contains($"mimeType='{GoogleDriveClient.FolderMimeType}'"))
+                        matches = matches.Where(x => x.MimeType == GoogleDriveClient.FolderMimeType);
+                    else if (q.Contains($"mimeType!='{GoogleDriveClient.FolderMimeType}'"))
+                        matches = matches.Where(x => x.MimeType != GoogleDriveClient.FolderMimeType);
+
+                    var nameMatch = System.Text.RegularExpressions.Regex.Match(q, @"name='([^']+)'");
+                    if (nameMatch.Success)
+                        matches = matches.Where(x => string.Equals(x.Name, nameMatch.Groups[1].Value, StringComparison.OrdinalIgnoreCase));
+
+                    var parentMatch = System.Text.RegularExpressions.Regex.Match(q, @"'([^']+)' in parents");
+                    if (parentMatch.Success)
+                        matches = matches.Where(x => string.Equals(x.ParentId, parentMatch.Groups[1].Value, StringComparison.Ordinal));
+
+                    var list = new DriveFileListResponse
+                    {
+                        Files = matches.OrderByDescending(x => x.ModifiedUtc).Select(x => new DriveFileItem
+                        {
+                            Id = x.Id,
+                            Name = x.Name,
+                            MimeType = x.MimeType,
+                            ModifiedTime = x.ModifiedUtc.ToString("O"),
+                            Size = (x.Data?.Length ?? 0).ToString()
+                        }).ToList()
+                    };
+                    return JsonResponse(HttpStatusCode.OK, Serialize(list));
+                }
+
+                // Create folder
+                if (request.Method == HttpMethod.Post && path == "/drive/v3/files")
+                {
+                    string body = await request.Content.ReadAsStringAsync();
+                    DriveCreateMetadata meta = Deserialize<DriveCreateMetadata>(body);
+                    string id = "f" + (_nextId++);
+                    _items[id] = new FakeDriveRecord
+                    {
+                        Id = id,
+                        Name = meta.Name,
+                        MimeType = meta.MimeType ?? GoogleDriveClient.FolderMimeType,
+                        ParentId = meta.Parents?.FirstOrDefault(),
+                        ModifiedUtc = DateTime.UtcNow
+                    };
+                    return JsonResponse(HttpStatusCode.OK, Serialize(new DriveFileItem { Id = id, Name = meta.Name }));
+                }
+
+                // Multipart upload (POST create or PATCH update)
+                if (path.StartsWith("/upload/drive/v3/files"))
+                {
+                    byte[] raw = await request.Content.ReadAsByteArrayAsync();
+                    (string metaJson, byte[] zipBytes) = ParseMultipartRelated(raw, request.Content.Headers.ContentType.ToString());
+                    DriveCreateMetadata meta = Deserialize<DriveCreateMetadata>(metaJson);
+
+                    if (request.Method.Method == "PATCH")
+                    {
+                        PatchCount++;
+                        string id = path.Substring("/upload/drive/v3/files/".Length);
+                        if (_items.TryGetValue(id, out FakeDriveRecord existing))
+                        {
+                            existing.Data = zipBytes;
+                            existing.ModifiedUtc = DateTime.UtcNow;
+                            return JsonResponse(HttpStatusCode.OK, Serialize(new DriveFileItem { Id = id, Name = existing.Name }));
+                        }
+                        return new HttpResponseMessage(HttpStatusCode.NotFound);
+                    }
+                    else
+                    {
+                        string id = "z" + (_nextId++);
+                        _items[id] = new FakeDriveRecord
+                        {
+                            Id = id,
+                            Name = meta.Name,
+                            MimeType = "application/zip",
+                            ParentId = meta.Parents?.FirstOrDefault(),
+                            Data = zipBytes,
+                            ModifiedUtc = DateTime.UtcNow
+                        };
+                        return JsonResponse(HttpStatusCode.OK, Serialize(new DriveFileItem { Id = id, Name = meta.Name }));
+                    }
+                }
+
+                // Delete file
+                if (request.Method == HttpMethod.Delete && path.StartsWith("/drive/v3/files/"))
+                {
+                    DeleteCount++;
+                    string id = path.Substring("/drive/v3/files/".Length);
+                    _items.Remove(id);
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.BadRequest);
+            }
+
+            private static (string MetaJson, byte[] Binary) ParseMultipartRelated(byte[] payload, string contentType)
+            {
+                string boundary = contentType.Split(new[] { "boundary=" }, StringSplitOptions.None)[1].Trim();
+                byte[] delim = Encoding.ASCII.GetBytes("--" + boundary);
+                byte[] crlf2 = Encoding.ASCII.GetBytes("\r\n\r\n");
+
+                int p1 = IndexOf(payload, delim, 0) + delim.Length;
+                int metaStart = IndexOf(payload, crlf2, p1) + crlf2.Length;
+                int p2 = IndexOf(payload, delim, metaStart);
+                string metaJson = Encoding.UTF8.GetString(payload, metaStart, p2 - metaStart - 2);
+
+                int binStart = IndexOf(payload, crlf2, p2) + crlf2.Length;
+                int p3 = IndexOf(payload, delim, binStart);
+                int binLen = p3 - binStart - 2;
+                byte[] bin = new byte[binLen];
+                Buffer.BlockCopy(payload, binStart, bin, 0, binLen);
+                return (metaJson, bin);
+            }
+
+            private static int IndexOf(byte[] haystack, byte[] needle, int start)
+            {
+                for (int i = start; i <= haystack.Length - needle.Length; i++)
+                {
+                    bool ok = true;
+                    for (int j = 0; j < needle.Length; j++)
+                    {
+                        if (haystack[i + j] != needle[j]) { ok = false; break; }
+                    }
+                    if (ok) return i;
+                }
+                return -1;
+            }
+
+            private static string ExtractQueryParam(string rawQuery, string key)
+            {
+                foreach (string part in rawQuery.TrimStart('?').Split('&'))
+                {
+                    int eq = part.IndexOf('=');
+                    if (eq > 0 && part.Substring(0, eq) == key)
+                        return Uri.UnescapeDataString(part.Substring(eq + 1));
+                }
+                return string.Empty;
+            }
+
+            private static HttpResponseMessage JsonResponse(HttpStatusCode code, string json) =>
+                new HttpResponseMessage(code) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+            private static string Serialize<T>(T obj)
+            {
+                using (var ms = new MemoryStream())
+                {
+                    new DataContractJsonSerializer(typeof(T)).WriteObject(ms, obj);
+                    return Encoding.UTF8.GetString(ms.ToArray());
+                }
+            }
+
+            private static T Deserialize<T>(string json)
+            {
+                using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                {
+                    return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(ms);
+                }
+            }
         }
 
         private static byte[] CreateZipWithFile(string entryName, string content)

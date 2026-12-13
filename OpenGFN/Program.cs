@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using OpenGFN.Background;
+using OpenGFN.Cloud;
 using OpenGFN.Core;
 using OpenGFN.Desktop;
 using OpenGFN.Installers;
@@ -163,6 +164,29 @@ namespace OpenGFN
             using (var shortcutSync = new ShortcutSync(baseDir))
             using (var hotkeys = new HotkeyService())
             {
+                // 0. Optional Google Drive boot restore (pulls newer/missing saves & configs before registry/shortcut restore)
+                if (Settings.Current.GoogleDriveRestoreOnBoot && GoogleDriveAuth.IsConnected(baseDir))
+                {
+                    await BootProfiler.TimeStageAsync("Google Drive Boot Restore", async () =>
+                    {
+                        try
+                        {
+                            using (var restoreCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token))
+                            {
+                                restoreCts.CancelAfter(TimeSpan.FromSeconds(30));
+                                RestoreRunResult restored = await GoogleDriveBackupService.RestoreAsync(
+                                    baseDir, onlyIfMissingOrOlder: true, restoreCts.Token);
+                                if (restored.RestoredFiles > 0)
+                                    Settings.Load(baseDir);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Warn($"Google Drive boot restore skipped: {ex.Message}");
+                        }
+                    });
+                }
+
                 // 1. Start low-level session keyboard shortcut service (Ctrl+F4, Ctrl+L, Ctrl+Tab, Ctrl+Win).
                 hotkeys.Start();
 
@@ -175,6 +199,9 @@ namespace OpenGFN
                         Settings.Current.RegistryManifestUrl,
                         Settings.Current.RegistryBackupIntervalSeconds,
                         initialRegistryRestored));
+
+                Task googleDriveBackupTask = Task.Run(() =>
+                    GoogleDriveBackupService.RunAutoBackupLoopAsync(baseDir, cts.Token));
 
                 Task customExplorerTask = Task.Run(() =>
                     DesktopManager.RunCustomExplorerCloserAsync(cts.Token));
@@ -279,7 +306,7 @@ namespace OpenGFN
 
                 exitEvent.Wait();
                 await Task.WhenAny(
-                    Task.WhenAll(registryTask, customExplorerTask, eacGuardTask, brickGuardTask, dotNetTask),
+                    Task.WhenAll(registryTask, googleDriveBackupTask, customExplorerTask, eacGuardTask, brickGuardTask, dotNetTask),
                     Task.Delay(2000));
             }
         }
