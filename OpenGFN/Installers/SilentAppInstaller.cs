@@ -31,7 +31,6 @@ namespace OpenGFN.Installers
 
             await Task.WhenAll(apps.Select(app => InstallSingleSilentAsync(app, silentDir)));
 
-            StartOpenShellIfPresent(silentDir);
             ApplyUserFileAssociations(baseDirectory, silentDir);
             Logger.Success("Silent background tools configured.");
         }
@@ -191,34 +190,291 @@ namespace OpenGFN.Installers
             }
         }
 
-        private static void StartOpenShellIfPresent(string silentDir)
+        /// <summary>
+        /// Returns true when Open-Shell's persisted Start Menu settings still expose Windows'
+        /// broken default shutdown button, lack our --shutdown session command, or contain legacy
+        /// SalsaNOW menu entries.
+        /// </summary>
+        public static bool ShouldApplyOpenShellConfig(string shutdownCommand, string[] menuItems)
+        {
+            if (!string.Equals(shutdownCommand, "CommandNone", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (menuItems == null || menuItems.Length == 0)
+                return true;
+
+            bool hasShutdownCommand = false;
+            foreach (string line in menuItems)
+            {
+                if (string.IsNullOrEmpty(line))
+                    continue;
+
+                if (line.IndexOf("SalsaNOW", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+
+                if (line.IndexOf("--shutdown", StringComparison.OrdinalIgnoreCase) >= 0)
+                    hasShutdownCommand = true;
+            }
+
+            return !hasShutdownCommand;
+        }
+
+        /// <summary>
+        /// Builds a GFN Unchained Open-Shell Start Menu XML configuration that hides the broken
+        /// Windows shutdown button (which requires SeShutdownPrivilege) and provides a working
+        /// Shutdown Session item plus GFN Unchained Hub, Explorer++, and PowerShell 7 shortcuts.
+        /// </summary>
+        public static string BuildOpenShellMenuSettingsXml(
+            string baseDirectory,
+            string openShellDir,
+            string launcherExePath)
+        {
+            string exe = !string.IsNullOrWhiteSpace(launcherExePath)
+                ? launcherExePath
+                : Path.Combine(baseDirectory, "GFNUnchained.exe");
+
+            string settingsIcon = Path.Combine(openShellDir, "icons", "settings.ico");
+            string shutdownIcon = Path.Combine(openShellDir, "icons", "shutdown.ico");
+            string explorerPpExe = Path.Combine(baseDirectory, "PortableApps", "Explorer++", "Explorer++.exe");
+            string pwshExe = Path.Combine(baseDirectory, "SilentApps", "Powershell", "pwsh.exe");
+
+            string hubIconValue = File.Exists(settingsIcon) ? settingsIcon : $"{exe}, 0";
+            string shutdownIconValue = File.Exists(shutdownIcon) ? shutdownIcon : "shell32.dll, 27";
+            string explorerIconValue = File.Exists(explorerPpExe) ? $"{explorerPpExe}, 0" : "shell32.dll, 4";
+            string pwshIconValue = File.Exists(pwshExe) ? $"{pwshExe}, 0" : "shell32.dll, 24";
+
+            string Esc(string value) =>
+                (value ?? string.Empty)
+                    .Replace("&", "&amp;")
+                    .Replace("<", "&lt;")
+                    .Replace(">", "&gt;");
+
+            var sb = new StringBuilder();
+            sb.AppendLine("<?xml version=\"1.0\"?>");
+            sb.AppendLine("<Settings component=\"StartMenu\" version=\"4.4.196\">");
+            sb.AppendLine("\t<MenuStyle value=\"Win7\"/>");
+            sb.AppendLine("\t<ProgramsStyle value=\"Inline\"/>");
+            sb.AppendLine("\t<PinnedPrograms value=\"PinnedItems\"/>");
+            sb.AppendLine("\t<RecentPrograms value=\"None\"/>");
+            sb.AppendLine("\t<RecentMetroApps value=\"0\"/>");
+            sb.AppendLine("\t<MaxRecentPrograms value=\"10\"/>");
+            sb.AppendLine("\t<RecentProgsTop value=\"0\"/>");
+            sb.AppendLine("\t<RecentSortName value=\"0\"/>");
+            sb.AppendLine("\t<RecentProgKeys value=\"NoKey\"/>");
+            sb.AppendLine("\t<EnableJumplists value=\"1\"/>");
+            sb.AppendLine("\t<ShutdownCommand value=\"CommandNone\"/>");
+            sb.AppendLine("\t<MainMenuAnimation value=\"Slide\"/>");
+            sb.AppendLine("\t<SkinW7 value=\"Fluent-Refresh_1.6b.2\"/>");
+            sb.AppendLine("\t<SkinVariationW7 value=\"\"/>");
+            sb.AppendLine("\t<SkinOptionsW7>");
+            sb.AppendLine("\t\t<Line>DARK_MAIN=0</Line>");
+            sb.AppendLine("\t\t<Line>METRO_MAIN=0</Line>");
+            sb.AppendLine("\t\t<Line>LIGHT_MAIN=0</Line>");
+            sb.AppendLine("\t\t<Line>AUTOMODE_MAIN=1</Line>");
+            sb.AppendLine("\t\t<Line>DARK_SUBMENU=0</Line>");
+            sb.AppendLine("\t\t<Line>METRO_SUBMENU=0</Line>");
+            sb.AppendLine("\t\t<Line>LIGHT_SUBMENU=0</Line>");
+            sb.AppendLine("\t\t<Line>AUTOMODE_SUBMENU=1</Line>");
+            sb.AppendLine("\t\t<Line>SUBMENU_SEPARATORS=1</Line>");
+            sb.AppendLine("\t\t<Line>DARK_SEARCH=0</Line>");
+            sb.AppendLine("\t\t<Line>METRO_SEARCH=0</Line>");
+            sb.AppendLine("\t\t<Line>LIGHT_SEARCH=0</Line>");
+            sb.AppendLine("\t\t<Line>AUTOMODE_SEARCH=1</Line>");
+            sb.AppendLine("\t\t<Line>SEARCH_FRAME=1</Line>");
+            sb.AppendLine("\t\t<Line>SEARCH_COLOR=0</Line>");
+            sb.AppendLine("\t\t<Line>MODERN_SEARCH=1</Line>");
+            sb.AppendLine("\t\t<Line>SEARCH_ITALICS=0</Line>");
+            sb.AppendLine("\t\t<Line>NONE=0</Line>");
+            sb.AppendLine("\t\t<Line>SEPARATOR=0</Line>");
+            sb.AppendLine("\t\t<Line>TWO_TONE=1</Line>");
+            sb.AppendLine("\t\t<Line>CLASSIC_SELECTOR=1</Line>");
+            sb.AppendLine("\t\t<Line>HALF_SELECTOR=0</Line>");
+            sb.AppendLine("\t\t<Line>CURVED_MENUSEL=1</Line>");
+            sb.AppendLine("\t\t<Line>CURVED_SUBMENU=1</Line>");
+            sb.AppendLine("\t\t<Line>TRANSPARENT=0</Line>");
+            sb.AppendLine("\t\t<Line>OPAQUE_SUBMENU=1</Line>");
+            sb.AppendLine("\t\t<Line>OPAQUE_MENU=0</Line>");
+            sb.AppendLine("\t\t<Line>OPAQUE=0</Line>");
+            sb.AppendLine("\t\t<Line>STANDARD=1</Line>");
+            sb.AppendLine("\t\t<Line>SMALL_MAIN2=0</Line>");
+            sb.AppendLine("\t\t<Line>SMALL_ICONS=0</Line>");
+            sb.AppendLine("\t\t<Line>COMPACT_SUBMENU=0</Line>");
+            sb.AppendLine("\t\t<Line>PRESERVE_MAIN2=0</Line>");
+            sb.AppendLine("\t\t<Line>LESS_PADDING=0</Line>");
+            sb.AppendLine("\t\t<Line>EXTRA_PADDING=1</Line>");
+            sb.AppendLine("\t\t<Line>24_PADDING=0</Line>");
+            sb.AppendLine("\t\t<Line>LARGE_PROGRAMS=0</Line>");
+            sb.AppendLine("\t\t<Line>TRANSPARENT_SHUTDOWN=0</Line>");
+            sb.AppendLine("\t\t<Line>OUTLINE_SHUTDOWN=0</Line>");
+            sb.AppendLine("\t\t<Line>BUTTON_SHUTDOWN=1</Line>");
+            sb.AppendLine("\t\t<Line>EXPERIMENTAL_SHUTDOWN=0</Line>");
+            sb.AppendLine("\t\t<Line>LARGE_FONT=0</Line>");
+            sb.AppendLine("\t\t<Line>CONNECTED_BORDER=0</Line>");
+            sb.AppendLine("\t\t<Line>FLOATING_BORDER=1</Line>");
+            sb.AppendLine("\t\t<Line>LARGE_SUBMENU=1</Line>");
+            sb.AppendLine("\t\t<Line>LARGE_LISTS=0</Line>");
+            sb.AppendLine("\t\t<Line>THIN_MAIN2=0</Line>");
+            sb.AppendLine("\t\t<Line>EXPERIMENTAL_MAIN2=0</Line>");
+            sb.AppendLine("\t\t<Line>USER_IMAGE=1</Line>");
+            sb.AppendLine("\t\t<Line>USER_OUTSIDE=0</Line>");
+            sb.AppendLine("\t\t<Line>SCALING_USER=1</Line>");
+            sb.AppendLine("\t\t<Line>56=0</Line>");
+            sb.AppendLine("\t\t<Line>64=0</Line>");
+            sb.AppendLine("\t\t<Line>TRANSPARENT_USER=0</Line>");
+            sb.AppendLine("\t\t<Line>UWP_SCROLLBAR=0</Line>");
+            sb.AppendLine("\t\t<Line>MODERN_SCROLLBAR=1</Line>");
+            sb.AppendLine("\t\t<Line>SMALL_ARROWS=1</Line>");
+            sb.AppendLine("\t\t<Line>ICON_FRAME=0</Line>");
+            sb.AppendLine("\t\t<Line>SEARCH_SEPARATOR=0</Line>");
+            sb.AppendLine("\t\t<Line>NO_PROGRAMS_BUTTON=0</Line>");
+            sb.AppendLine("\t</SkinOptionsW7>");
+            sb.AppendLine("\t<EnableStartButton value=\"0\"/>");
+            sb.AppendLine("\t<SkipMetro value=\"1\"/>");
+            sb.AppendLine("\t<MenuItems7>");
+            sb.AppendLine("\t\t<Line>Item1.Command=user_files</Line>");
+            sb.AppendLine("\t\t<Line>Item1.Settings=NOEXPAND</Line>");
+            sb.AppendLine("\t\t<Line>Item2.Command=user_documents</Line>");
+            sb.AppendLine("\t\t<Line>Item2.Settings=NOEXPAND</Line>");
+            sb.AppendLine("\t\t<Line>Item3.Command=user_pictures</Line>");
+            sb.AppendLine("\t\t<Line>Item3.Settings=NOEXPAND</Line>");
+            sb.AppendLine("\t\t<Line>Item4.Command=user_music</Line>");
+            sb.AppendLine("\t\t<Line>Item4.Settings=NOEXPAND</Line>");
+            sb.AppendLine("\t\t<Line>Item5.Command=user_videos</Line>");
+            sb.AppendLine("\t\t<Line>Item5.Settings=ITEM_DISABLED</Line>");
+            sb.AppendLine("\t\t<Line>Item6.Command=downloads</Line>");
+            sb.AppendLine("\t\t<Line>Item6.Settings=ITEM_DISABLED</Line>");
+            sb.AppendLine("\t\t<Line>Item7.Command=homegroup</Line>");
+            sb.AppendLine("\t\t<Line>Item7.Settings=ITEM_DISABLED</Line>");
+            sb.AppendLine("\t\t<Line>Item8.Command=separator</Line>");
+            sb.AppendLine("\t\t<Line>Item9.Command=games</Line>");
+            sb.AppendLine("\t\t<Line>Item9.Settings=TRACK_RECENT|NOEXPAND|ITEM_DISABLED</Line>");
+            sb.AppendLine("\t\t<Line>Item10.Command=favorites</Line>");
+            sb.AppendLine("\t\t<Line>Item10.Settings=ITEM_DISABLED</Line>");
+            sb.AppendLine("\t\t<Line>Item11.Command=computer</Line>");
+            sb.AppendLine("\t\t<Line>Item11.Settings=NOEXPAND</Line>");
+            sb.AppendLine("\t\t<Line>Item12.Command=network</Line>");
+            sb.AppendLine("\t\t<Line>Item12.Settings=ITEM_DISABLED</Line>");
+            sb.AppendLine("\t\t<Line>Item13.Command=network_connections</Line>");
+            sb.AppendLine("\t\t<Line>Item13.Settings=ITEM_DISABLED</Line>");
+            sb.AppendLine("\t\t<Line>Item14.Command=run</Line>");
+            sb.AppendLine("\t\t<Line>Item15.Command=separator</Line>");
+            sb.AppendLine($"\t\t<Line>Item16.Command=\"{Esc(exe)}\" --settings</Line>");
+            sb.AppendLine("\t\t<Line>Item16.Label=GFN Unchained Hub</Line>");
+            sb.AppendLine($"\t\t<Line>Item16.Icon={Esc(hubIconValue)}</Line>");
+            sb.AppendLine($"\t\t<Line>Item17.Command=\"{Esc(explorerPpExe)}\"</Line>");
+            sb.AppendLine("\t\t<Line>Item17.Label=Explorer++ (Files)</Line>");
+            sb.AppendLine($"\t\t<Line>Item17.Icon={Esc(explorerIconValue)}</Line>");
+            sb.AppendLine($"\t\t<Line>Item18.Command=\"{Esc(pwshExe)}\"</Line>");
+            sb.AppendLine("\t\t<Line>Item18.Label=PowerShell 7</Line>");
+            sb.AppendLine($"\t\t<Line>Item18.Icon={Esc(pwshIconValue)}</Line>");
+            sb.AppendLine("\t\t<Line>Item19.Command=separator</Line>");
+            sb.AppendLine("\t\t<Line>Item20.Command=cmd /c</Line>");
+            sb.AppendLine("\t\t<Line>Item20.Label=\u2800</Line>");
+            sb.AppendLine("\t\t<Line>Item20.Icon=shell32.dll, 50</Line>");
+            sb.AppendLine("\t\t<Line>Item21.Command=cmd /c</Line>");
+            sb.AppendLine("\t\t<Line>Item21.Label=\u2800</Line>");
+            sb.AppendLine("\t\t<Line>Item21.Icon=shell32.dll, 50</Line>");
+            sb.AppendLine("\t\t<Line>Item22.Command=cmd /c</Line>");
+            sb.AppendLine("\t\t<Line>Item22.Label=\u2800</Line>");
+            sb.AppendLine("\t\t<Line>Item22.Icon=shell32.dll, 50</Line>");
+            sb.AppendLine($"\t\t<Line>Item23.Command=\"{Esc(exe)}\" --shutdown</Line>");
+            sb.AppendLine("\t\t<Line>Item23.Label=Shutdown Session</Line>");
+            sb.AppendLine("\t\t<Line>Item23.Tip=Flush saves &amp; registry and end the GeForce NOW session cleanly</Line>");
+            sb.AppendLine($"\t\t<Line>Item23.Icon={Esc(shutdownIconValue)}</Line>");
+            sb.AppendLine("\t</MenuItems7>");
+            sb.AppendLine("</Settings>");
+            return sb.ToString();
+        }
+
+        public static void ConfigureAndStartOpenShell(string baseDirectory, string launcherExePath)
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return;
 
-            string openShellExe = Path.Combine(silentDir, "Open-Shell", "StartMenu.exe");
+            string openShellDir = Path.Combine(baseDirectory, "SilentApps", "Open-Shell");
+            string openShellExe = Path.Combine(openShellDir, "StartMenu.exe");
             if (!File.Exists(openShellExe))
                 return;
 
-            Process[] running = Process.GetProcessesByName("StartMenu");
-            bool alreadyRunning = running.Length > 0;
-            foreach (Process p in running) p.Dispose();
-
-            if (!alreadyRunning)
+            try
             {
+                string legacySalsaIcon = Path.Combine(openShellDir, "icons", "salsanow.ico");
+                if (File.Exists(legacySalsaIcon))
+                {
+                    try { File.Delete(legacySalsaIcon); } catch { }
+                }
+
+                string xmlPath = Path.Combine(openShellDir, "Menu Settings.xml");
+                string xmlContent = BuildOpenShellMenuSettingsXml(baseDirectory, openShellDir, launcherExePath);
+                File.WriteAllText(xmlPath, xmlContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+                string currentShutdownCmd = null;
+                string[] currentMenuItems = null;
                 try
+                {
+                    using (RegistryKey settingsKey = Registry.CurrentUser.OpenSubKey(@"Software\OpenShell\StartMenu\Settings"))
+                    {
+                        currentShutdownCmd = settingsKey?.GetValue("ShutdownCommand") as string;
+                        currentMenuItems = settingsKey?.GetValue("MenuItems7") as string[];
+                    }
+                }
+                catch { }
+
+                bool appliedXml = false;
+                if (ShouldApplyOpenShellConfig(currentShutdownCmd, currentMenuItems))
+                {
+                    try
+                    {
+                        using (RegistryKey rootKey = Registry.CurrentUser.CreateSubKey(@"Software\OpenShell\StartMenu"))
+                        {
+                            rootKey?.SetValue("ShowedStyle2", 1, RegistryValueKind.DWord);
+                        }
+                    }
+                    catch { }
+
+                    using (Process importProc = SteamDetach.StartClean(new ProcessStartInfo
+                    {
+                        FileName = openShellExe,
+                        Arguments = $"-xml \"{xmlPath}\"",
+                        WorkingDirectory = openShellDir
+                    }))
+                    {
+                        importProc?.WaitForExit(5000);
+                    }
+
+                    appliedXml = true;
+                    Logger.Success("Applied GFN Unchained Start Menu layout (with working Shutdown Session).");
+                }
+
+                Process[] running = Process.GetProcessesByName("StartMenu");
+                bool alreadyRunning = running.Length > 0;
+                foreach (Process p in running) p.Dispose();
+
+                if (!alreadyRunning)
                 {
                     SteamDetach.StartClean(new ProcessStartInfo
                     {
                         FileName = openShellExe,
-                        WorkingDirectory = Path.GetDirectoryName(openShellExe)
+                        WorkingDirectory = openShellDir
                     });
                     Logger.Info("Started Open-Shell Start Menu.");
                 }
-                catch (Exception ex)
+                else if (appliedXml)
                 {
-                    Logger.Warn($"Open-Shell start failed: {ex.Message}");
+                    using (Process reloadProc = SteamDetach.StartClean(new ProcessStartInfo
+                    {
+                        FileName = openShellExe,
+                        Arguments = "-reloadsettings",
+                        WorkingDirectory = openShellDir
+                    }))
+                    {
+                        reloadProc?.WaitForExit(3000);
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Open-Shell configuration/start failed: {ex.Message}");
             }
         }
 

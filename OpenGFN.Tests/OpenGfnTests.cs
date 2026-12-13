@@ -551,6 +551,39 @@ namespace OpenGFN.Tests
             }
         }
 
+        [Fact]
+        public void OpenShellConfig_BuildsValidXml_WithWorkingShutdownAndNoLegacyBranding()
+        {
+            string xml = SilentAppInstaller.BuildOpenShellMenuSettingsXml(
+                @"I:\Apps\GFNUnchained",
+                @"I:\Apps\GFNUnchained\SilentApps\Open-Shell",
+                @"I:\Apps\GFNUnchained\GFNUnchained.exe");
+
+            var doc = new System.Xml.XmlDocument();
+            doc.LoadXml(xml);
+
+            Assert.Contains("<ShutdownCommand value=\"CommandNone\"/>", xml);
+            Assert.Contains("--shutdown", xml);
+            Assert.Contains("--settings", xml);
+            Assert.Contains("Shutdown Session", xml);
+            Assert.Contains("GFN Unchained Hub", xml);
+            Assert.DoesNotContain("SalsaNOW", xml, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void OpenShellConfig_ShouldApply_DetectsBrokenDefaultAndLegacySettings()
+        {
+            Assert.True(SilentAppInstaller.ShouldApplyOpenShellConfig(null, null));
+            Assert.True(SilentAppInstaller.ShouldApplyOpenShellConfig("CommandShutdown", new[] { "Item23.Command=\"I:\\Apps\\GFNUnchained\\GFNUnchained.exe\" --shutdown" }));
+            Assert.True(SilentAppInstaller.ShouldApplyOpenShellConfig("CommandNone", new[] { "Item16.Label=SalsaNOW Settings", "Item23.Command=\"x\" --shutdown" }));
+            Assert.True(SilentAppInstaller.ShouldApplyOpenShellConfig("CommandNone", new[] { "Item23.Command=taskkill /f /im steam.exe" }));
+            Assert.False(SilentAppInstaller.ShouldApplyOpenShellConfig("CommandNone", new[]
+            {
+                "Item16.Command=\"I:\\Apps\\GFNUnchained\\GFNUnchained.exe\" --settings",
+                "Item23.Command=\"I:\\Apps\\GFNUnchained\\GFNUnchained.exe\" --shutdown"
+            }));
+        }
+
         private static byte[] CreateZipWithFile(string entryName, string content)
         {
             using (var ms = new MemoryStream())

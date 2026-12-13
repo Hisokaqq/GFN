@@ -294,10 +294,39 @@ namespace OpenGFN.Desktop
                 Size = new Size(540, 52)
             };
 
+            var btnShutdown = new Button
+            {
+                Text = "⏻  Shutdown Session (Flush Saves && Exit GFN)",
+                Location = new Point(20, 340),
+                Size = new Size(536, 44),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(127, 29, 29),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.8f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnShutdown.FlatAppearance.BorderColor = Color.FromArgb(220, 38, 38);
+            btnShutdown.FlatAppearance.BorderSize = 1;
+            btnShutdown.Click += async (s, e) =>
+            {
+                DialogResult confirm = MessageBox.Show(
+                    "Flush registry & desktop shortcuts and cleanly shut down this GeForce NOW session?",
+                    "GFN Unchained — Shutdown Session",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes)
+                    return;
+
+                btnShutdown.Enabled = false;
+                btnShutdown.Text = "Flushing saves && ending session...";
+                await SessionShutdown.ExecuteAsync(_baseDirectory, Settings.Current.RegistryManifestUrl);
+                Close();
+            };
+
             page.Controls.AddRange(new Control[]
             {
                 lblSec1, btnFolder, btnPwsh, btnLog, btnCleanCache,
-                lblSec2, _chkJumpIntoAction, _txtJumpTarget, lblHint
+                lblSec2, _chkJumpIntoAction, _txtJumpTarget, lblHint, btnShutdown
             });
             return page;
         }

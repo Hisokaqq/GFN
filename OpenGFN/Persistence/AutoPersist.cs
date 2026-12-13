@@ -44,35 +44,45 @@ namespace OpenGFN.Persistence
             CancellationToken token,
             string baseDirectory,
             string registryManifestUrl,
-            int fallbackIntervalSeconds)
+            int fallbackIntervalSeconds,
+            TaskCompletionSource<bool> initialRestoreSignal = null)
         {
             string backupDir = Path.Combine(baseDirectory, "RegistryBackups");
             Directory.CreateDirectory(backupDir);
 
-            (List<RegistryEntry> entries, int intervalSeconds) = await LoadConfigAsync(registryManifestUrl, fallbackIntervalSeconds);
-
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            List<RegistryEntry> entries;
+            int intervalSeconds;
+            try
             {
-                // 1. Restore existing backups once on startup.
-                foreach (RegistryEntry entry in entries)
+                (entries, intervalSeconds) = await LoadConfigAsync(registryManifestUrl, fallbackIntervalSeconds);
+
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-                    string file = Path.Combine(backupDir, entry.File);
-                    if (!File.Exists(file))
-                        continue;
+                    // 1. Restore existing backups once on startup.
+                    foreach (RegistryEntry entry in entries)
+                    {
+                        string file = Path.Combine(backupDir, entry.File);
+                        if (!File.Exists(file))
+                            continue;
 
-                    try
-                    {
-                        Logger.Info($"Restoring registry key: {entry.Key}");
-                        RunRegExe($"import \"{file}\"");
+                        try
+                        {
+                            Logger.Info($"Restoring registry key: {entry.Key}");
+                            RunRegExe($"import \"{file}\"");
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Warn($"Registry restore failed for {entry.Key}: {ex.Message}");
+                        }
                     }
-                    catch (Exception ex)
-                    {
-                        Logger.Warn($"Registry restore failed for {entry.Key}: {ex.Message}");
-                    }
+
+                    ApplyCustomRegistryFiles(baseDirectory);
+                    Logger.Success("Initial registry restore complete.");
                 }
-
-                ApplyCustomRegistryFiles(baseDirectory);
-                Logger.Success("Initial registry restore complete.");
+            }
+            finally
+            {
+                initialRestoreSignal?.TrySetResult(true);
             }
 
             // 2. Periodic backup loop.
@@ -91,20 +101,44 @@ namespace OpenGFN.Persistence
                 if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                     continue;
 
-                foreach (RegistryEntry entry in entries)
-                {
-                    if (token.IsCancellationRequested)
-                        break;
+                ExportEntries(entries, backupDir, token);
+            }
+        }
 
-                    try
-                    {
-                        string file = Path.Combine(backupDir, entry.File);
-                        RunRegExe($"export \"{entry.Key}\" \"{file}\" /y");
-                    }
-                    catch
-                    {
-                        // Ignore missing keys during export.
-                    }
+        public static async Task BackupNowAsync(string baseDirectory, string registryManifestUrl, CancellationToken token = default)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return;
+
+            try
+            {
+                string backupDir = Path.Combine(baseDirectory, "RegistryBackups");
+                Directory.CreateDirectory(backupDir);
+                (List<RegistryEntry> entries, _) = await LoadConfigAsync(registryManifestUrl, 5);
+                ExportEntries(entries, backupDir, token);
+                Logger.Info("Flushed registry backups prior to session shutdown.");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Final registry flush skipped: {ex.Message}");
+            }
+        }
+
+        private static void ExportEntries(List<RegistryEntry> entries, string backupDir, CancellationToken token)
+        {
+            foreach (RegistryEntry entry in entries)
+            {
+                if (token.IsCancellationRequested)
+                    break;
+
+                try
+                {
+                    string file = Path.Combine(backupDir, entry.File);
+                    RunRegExe($"export \"{entry.Key}\" \"{file}\" /y");
+                }
+                catch
+                {
+                    // Ignore missing keys during export.
                 }
             }
         }

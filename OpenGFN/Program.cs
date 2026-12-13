@@ -48,6 +48,7 @@ namespace OpenGFN
 
             string customAppsJsonPath = null;
             bool openSettingsOnly = false;
+            bool shutdownSession = false;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -59,11 +60,26 @@ namespace OpenGFN
                 {
                     openSettingsOnly = true;
                 }
+                else if (args[i] == "--shutdown")
+                {
+                    shutdownSession = true;
+                }
             }
 
             string baseDir = ResolveAndMigrateWorkspace();
             Logger.Initialize(baseDir);
             Settings.Load(baseDir);
+
+            if (shutdownSession)
+            {
+                IntPtr shutdownConsole = NativeMethods.GetConsoleWindow();
+                if (shutdownConsole != IntPtr.Zero)
+                    NativeMethods.ShowWindow(shutdownConsole, NativeMethods.SW_HIDE);
+                NativeMethods.FreeConsole();
+
+                await SessionShutdown.ExecuteAsync(baseDir, Settings.Current.RegistryManifestUrl);
+                return;
+            }
 
             // Auto-load persisted custom-apps.json from GFN Unchained Hub if no CLI --apps-json was passed
             if (string.IsNullOrEmpty(customAppsJsonPath))
@@ -118,12 +134,14 @@ namespace OpenGFN
                 hotkeys.Start();
 
                 // 2. Fire-and-forget background services & guards:
+                var initialRegistryRestored = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Task registryTask = Task.Run(() =>
                     AutoPersist.RunRegistrySyncAsync(
                         cts.Token,
                         baseDir,
                         Settings.Current.RegistryManifestUrl,
-                        Settings.Current.RegistryBackupIntervalSeconds));
+                        Settings.Current.RegistryBackupIntervalSeconds,
+                        initialRegistryRestored));
 
                 Task customExplorerTask = Task.Run(() =>
                     DesktopManager.RunCustomExplorerCloserAsync(cts.Token));
@@ -163,6 +181,16 @@ namespace OpenGFN
                     Settings.Current.SilentAppsManifestUrl);
 
                 await Task.WhenAll(gameSavesTask, desktopShellTask, desktopAppsTask, silentAppsTask);
+
+                // 5b. Wait briefly for initial registry restore and Explorer taskbar so Open-Shell
+                // applies our GFN Unchained Start Menu (with working Shutdown Session) cleanly.
+                await Task.WhenAny(initialRegistryRestored.Task, Task.Delay(5000, cts.Token));
+                DateTime shellDeadline = DateTime.UtcNow.AddSeconds(5);
+                while (DateTime.UtcNow < shellDeadline && !DesktopManager.IsDesktopAvailable() && !cts.Token.IsCancellationRequested)
+                {
+                    await Task.Delay(250, cts.Token);
+                }
+                SilentAppInstaller.ConfigureAndStartOpenShell(baseDir, Assembly.GetExecutingAssembly().Location);
 
                 // 6. Configure 64-bit Steam or revert to 32-bit Steam
                 AppEntry steam64Entry = await desktopAppsTask;
