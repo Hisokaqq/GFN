@@ -33,6 +33,9 @@ namespace OpenGFN.Core
         [DataMember(Name = "enableNvapiMaxPerf")]
         public bool EnableNvapiMaxPerf { get; set; } = true;
 
+        [DataMember(Name = "autoHideConsole")]
+        public bool AutoHideConsole { get; set; } = true;
+
         [DataMember(Name = "bingWallpaper")]
         public bool BingWallpaper { get; set; } = false;
 

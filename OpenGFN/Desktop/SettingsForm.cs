@@ -196,6 +196,27 @@ namespace OpenGFN.Desktop
                 });
             };
 
+            var btnOpenLog = new Button
+            {
+                Text = "View Session Log",
+                Location = new Point(202, 580),
+                Width = 150,
+                Height = 36,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnOpenLog.Click += (s, e) =>
+            {
+                string logPath = Logger.LogFilePath;
+                if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
+                {
+                    SteamDetach.StartClean(new ProcessStartInfo
+                    {
+                        FileName = "notepad.exe",
+                        Arguments = $"\"{logPath}\""
+                    });
+                }
+            };
+
             var btnSave = new Button
             {
                 Text = "Save & Close",
@@ -229,6 +250,7 @@ namespace OpenGFN.Desktop
                 _chkStartupBatch,
                 _txtBatchContent,
                 btnOpenDir,
+                btnOpenLog,
                 btnSave
             });
         }

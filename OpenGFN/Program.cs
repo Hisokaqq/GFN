@@ -67,6 +67,10 @@ namespace OpenGFN
 
             if (openSettingsOnly)
             {
+                IntPtr settingsConsole = NativeMethods.GetConsoleWindow();
+                if (settingsConsole != IntPtr.Zero)
+                    NativeMethods.ShowWindow(settingsConsole, NativeMethods.SW_HIDE);
+
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new SettingsForm(baseDir));
@@ -166,7 +170,19 @@ namespace OpenGFN
                 await JumpIntoAction.RunIfConfiguredAsync();
 
                 Logger.Success("OpenGFN setup complete. All apps and session services are active.");
-                Console.WriteLine("Press Ctrl+C or close this window to stop background persistence.");
+
+                if (Settings.Current.AutoHideConsole)
+                {
+                    Logger.Info("Hiding console window (running silently in background)...");
+                    await Task.Delay(1500);
+                    IntPtr consoleHwnd = NativeMethods.GetConsoleWindow();
+                    if (consoleHwnd != IntPtr.Zero)
+                        NativeMethods.ShowWindow(consoleHwnd, NativeMethods.SW_HIDE);
+                }
+                else
+                {
+                    Console.WriteLine("Press Ctrl+C or close this window to stop background persistence.");
+                }
 
                 var exitEvent = new ManualResetEventSlim(false);
                 Console.CancelKeyPress += (s, e) =>
