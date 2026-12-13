@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
@@ -21,6 +24,9 @@ namespace OpenGFN.Desktop
     {
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
 
+        private const string SignatureWallpaperUrl =
+            "https://raw.githubusercontent.com/Hisokaqq/GFN/main/assets/wallpaper.jpg";
+
         public static void EnforceDarkModeAndClassicMenu()
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -35,7 +41,6 @@ namespace OpenGFN.Desktop
                     key?.SetValue("SystemUsesLightTheme", 0, RegistryValueKind.DWord);
                 }
 
-                // Enable classic Windows 10 right-click context menu on Windows 11/Server shells
                 using (RegistryKey menuKey = Registry.CurrentUser.CreateSubKey(
                     @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"))
                 {
@@ -60,7 +65,6 @@ namespace OpenGFN.Desktop
 
             List<DesktopShellEntry> shells = await LoadDesktopManifestAsync(desktopManifestUrl);
 
-            // Close any existing GFN CustomExplorer processes before updating shell
             foreach (Process p in Process.GetProcessesByName("CustomExplorer"))
             {
                 try { p.Kill(); } catch { }
@@ -87,7 +91,7 @@ namespace OpenGFN.Desktop
 
                     if (needsInstall)
                     {
-                        Logger.Info($"Installing desktop shell package: {shell.Name}...");
+                        Logger.Info($"Installing desktop shell engine: {shell.Name}...");
                         if (Directory.Exists(appDir))
                         {
                             try { Directory.Delete(appDir, recursive: true); } catch { }
@@ -110,12 +114,15 @@ namespace OpenGFN.Desktop
                         File.WriteAllText(markerFile, remoteId);
                     }
 
+                    // Purge any bundled SalsaNOW wallpaper images inside the extracted shell package
+                    PurgeBundledLegacyWallpapers(appDir);
+
                     if (string.Equals(shell.Run, "true", StringComparison.OrdinalIgnoreCase))
                     {
                         string exePath = Path.Combine(appDir, shell.ExeName);
                         if (File.Exists(exePath))
                         {
-                            Logger.Info($"Starting desktop shell: {exePath}");
+                            Logger.Info($"Starting GFN Unchained desktop shell: {exePath}");
                             SteamDetach.StartClean(new ProcessStartInfo
                             {
                                 FileName = exePath,
@@ -139,6 +146,28 @@ namespace OpenGFN.Desktop
             }
 
             _ = RunDesktopWatchdogAsync(launchedShellExe, launchedShellDir, token);
+        }
+
+        private static void PurgeBundledLegacyWallpapers(string shellDir)
+        {
+            if (!Directory.Exists(shellDir))
+                return;
+
+            try
+            {
+                foreach (string img in Directory.GetFiles(shellDir, "*.*", SearchOption.AllDirectories))
+                {
+                    string name = Path.GetFileName(img);
+                    if (name.IndexOf("Salsa", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        name.IndexOf("WallpaperWin11", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        try { File.Delete(img); } catch { }
+                    }
+                }
+            }
+            catch
+            {
+            }
         }
 
         private static async Task CloseStartHookWindowAsync(CancellationToken token)
@@ -169,7 +198,7 @@ namespace OpenGFN.Desktop
                     {
                         if (!announced)
                         {
-                            Logger.Success("Desktop shell is active and available.");
+                            Logger.Success("GFN Unchained desktop shell is active.");
                             announced = true;
                         }
                         continue;
@@ -256,7 +285,6 @@ namespace OpenGFN.Desktop
                     if (hwnd != IntPtr.Zero)
                     {
                         NativeMethods.SendMessage(hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                        Logger.Info("Closed GeForce NOW CustomExplorer window.");
                     }
                 }
             }
@@ -275,28 +303,38 @@ namespace OpenGFN.Desktop
                 "Programs");
             string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
 
+            // Clean up legacy OpenGFN / SalsaSteam shortcut names
+            string[] legacyShortcuts =
+            {
+                Path.Combine(desktopDir, "OpenGFN Settings.lnk"),
+                Path.Combine(startMenuDir, "OpenGFN Settings.lnk"),
+                Path.Combine(desktopDir, "SalsaSteam 64-bit.lnk"),
+                Path.Combine(desktopDir, "Heroic Launcher Epic Games Alternative.lnk")
+            };
+            foreach (string old in legacyShortcuts)
+            {
+                try { if (File.Exists(old)) File.Delete(old); } catch { }
+            }
+
             if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
             {
-                string startShortcut = Path.Combine(startMenuDir, "OpenGFN Settings.lnk");
+                string startShortcut = Path.Combine(startMenuDir, "GFN Unchained Hub.lnk");
                 NativeMethods.CreateShortcut(
                     startShortcut,
                     exePath,
                     Path.GetDirectoryName(exePath),
                     "--settings",
                     exePath,
-                    "Configure OpenGFN Settings");
+                    "Open GFN Unchained Control Hub");
 
-                string desktopShortcut = Path.Combine(desktopDir, "OpenGFN Settings.lnk");
-                if (!File.Exists(desktopShortcut))
-                {
-                    NativeMethods.CreateShortcut(
-                        desktopShortcut,
-                        exePath,
-                        Path.GetDirectoryName(exePath),
-                        "--settings",
-                        exePath,
-                        "Configure OpenGFN Settings");
-                }
+                string desktopShortcut = Path.Combine(desktopDir, "GFN Unchained Hub.lnk");
+                NativeMethods.CreateShortcut(
+                    desktopShortcut,
+                    exePath,
+                    Path.GetDirectoryName(exePath),
+                    "--settings",
+                    exePath,
+                    "Open GFN Unchained Control Hub");
             }
 
             string steamExe = SteamManager.GetSteamExePath();
@@ -308,48 +346,166 @@ namespace OpenGFN.Desktop
             }
         }
 
-        public static async Task ApplyWallpaperAsync(string baseDirectory)
+        public static async Task ApplyWallpaperAsync(string baseDirectory, CancellationToken token = default)
         {
+            string wallDir = Path.Combine(baseDirectory, "Wallpapers");
+            Directory.CreateDirectory(wallDir);
+
+            // Remove old cached SalsaNOW DefaultWallpaper.jpg if present
+            string legacyWall = Path.Combine(wallDir, "DefaultWallpaper.jpg");
+            try { if (File.Exists(legacyWall)) File.Delete(legacyWall); } catch { }
+
+            string chosenWallpaper = null;
+
             if (Settings.Current.BingWallpaper)
             {
-                string bingPath = await DownloadBingWallpaperAsync(baseDirectory);
-                if (!string.IsNullOrEmpty(bingPath) && NativeMethods.SetWallpaper(bingPath))
-                {
-                    Logger.Success("Applied Bing Wallpaper of the Day.");
-                    return;
-                }
+                chosenWallpaper = await DownloadBingWallpaperAsync(wallDir);
             }
-
-            if (!string.IsNullOrWhiteSpace(Settings.Current.CustomWallpaperPath) &&
-                File.Exists(Settings.Current.CustomWallpaperPath))
+            else if (!string.IsNullOrWhiteSpace(Settings.Current.CustomWallpaperPath) &&
+                     File.Exists(Settings.Current.CustomWallpaperPath))
             {
-                if (NativeMethods.SetWallpaper(Settings.Current.CustomWallpaperPath))
-                {
-                    Logger.Success($"Applied custom wallpaper: {Settings.Current.CustomWallpaperPath}");
-                    return;
-                }
+                chosenWallpaper = Settings.Current.CustomWallpaperPath;
             }
 
-            // Default fallback wallpaper (Windows 11 style from SalsaNOW CDN if no custom one is chosen)
-            string defaultDir = Path.Combine(baseDirectory, "Wallpapers");
-            Directory.CreateDirectory(defaultDir);
-            string defaultWall = Path.Combine(defaultDir, "DefaultWallpaper.jpg");
+            if (string.IsNullOrEmpty(chosenWallpaper))
+            {
+                chosenWallpaper = await EnsureSignatureWallpaperAsync(wallDir);
+            }
 
-            if (!File.Exists(defaultWall))
+            if (!string.IsNullOrEmpty(chosenWallpaper) && File.Exists(chosenWallpaper))
+            {
+                SetWallpaperAndRegistry(chosenWallpaper);
+                Logger.Success($"Applied GFN Unchained wallpaper: {Path.GetFileName(chosenWallpaper)}");
+
+                // Re-enforce wallpaper shortly after shell startup so shell init never overrides it
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    _ = EnforceWallpaperAfterShellInitAsync(chosenWallpaper, token);
+                }
+            }
+        }
+
+        private static void SetWallpaperAndRegistry(string path)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return;
+
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Control Panel\Desktop"))
+                {
+                    key?.SetValue("Wallpaper", path, RegistryValueKind.String);
+                    key?.SetValue("WallpaperStyle", "10", RegistryValueKind.String); // Fill
+                    key?.SetValue("TileWallpaper", "0", RegistryValueKind.String);
+                }
+            }
+            catch
+            {
+            }
+
+            NativeMethods.SetWallpaper(path);
+        }
+
+        private static async Task EnforceWallpaperAfterShellInitAsync(string wallpaperPath, CancellationToken token)
+        {
+            int[] delaysMs = { 2500, 6000, 12000 };
+            foreach (int delay in delaysMs)
             {
                 try
                 {
-                    byte[] bytes = await Http.GetByteArrayAsync(
-                        "https://salsanowfiles.work/ExplorerContents/Wallpaper/WallpaperWin11.jpg");
-                    File.WriteAllBytes(defaultWall, bytes);
+                    await Task.Delay(delay, token);
+                    if (File.Exists(wallpaperPath))
+                        SetWallpaperAndRegistry(wallpaperPath);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
                 }
                 catch
                 {
                 }
             }
+        }
 
-            if (File.Exists(defaultWall))
-                NativeMethods.SetWallpaper(defaultWall);
+        private static async Task<string> EnsureSignatureWallpaperAsync(string wallDir)
+        {
+            string sigPath = Path.Combine(wallDir, "GFNUnchained_Signature.jpg");
+            if (!File.Exists(sigPath))
+            {
+                try
+                {
+                    byte[] bytes = await Http.GetByteArrayAsync(SignatureWallpaperUrl);
+                    if (bytes != null && bytes.Length > 4096)
+                    {
+                        File.WriteAllBytes(sigPath, bytes);
+                        return sigPath;
+                    }
+                }
+                catch
+                {
+                }
+
+                // Procedural GDI+ 1920x1080 dark cyber-emerald fallback wallpaper
+                try
+                {
+                    RenderProceduralUnchainedWallpaper(sigPath);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"Procedural wallpaper render skipped: {ex.Message}");
+                }
+            }
+
+            return File.Exists(sigPath) ? sigPath : null;
+        }
+
+        public static void RenderProceduralUnchainedWallpaper(string outputPath)
+        {
+            using (var bmp = new Bitmap(1920, 1080))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+                using (var bgBrush = new LinearGradientBrush(
+                    new Rectangle(0, 0, 1920, 1080),
+                    Color.FromArgb(10, 14, 20),
+                    Color.FromArgb(17, 25, 36),
+                    LinearGradientMode.ForwardDiagonal))
+                {
+                    g.FillRectangle(bgBrush, 0, 0, 1920, 1080);
+                }
+
+                // Subtle grid lines
+                using (var gridPen = new Pen(Color.FromArgb(14, 16, 185, 129), 1f))
+                {
+                    for (int x = 0; x < 1920; x += 80) g.DrawLine(gridPen, x, 0, x, 1080);
+                    for (int y = 0; y < 1080; y += 80) g.DrawLine(gridPen, 0, y, 1920, y);
+                }
+
+                // Glowing emerald ring emblem in center
+                using (var glowPen = new Pen(Color.FromArgb(45, 16, 185, 129), 18f))
+                {
+                    g.DrawEllipse(glowPen, 870, 340, 180, 180);
+                }
+                using (var accentPen = new Pen(Color.FromArgb(230, 16, 215, 130), 5f))
+                {
+                    g.DrawArc(accentPen, 870, 340, 180, 180, 35, 300);
+                }
+
+                using (var titleFont = new Font("Segoe UI", 42f, FontStyle.Bold))
+                using (var subFont = new Font("Segoe UI", 13f, FontStyle.Regular))
+                using (var whiteBrush = new SolidBrush(Color.FromArgb(240, 245, 250)))
+                using (var emeraldBrush = new SolidBrush(Color.FromArgb(200, 16, 205, 130)))
+                {
+                    var sf = new StringFormat { Alignment = StringAlignment.Center };
+                    g.DrawString("U", new Font("Segoe UI", 64f, FontStyle.Bold), emeraldBrush, new PointF(960, 368), sf);
+                    g.DrawString("GFN UNCHAINED", titleFont, whiteBrush, new PointF(960, 560), sf);
+                    g.DrawString("CLOUD DESKTOP & PERSISTENCE ENGINE  •  github.com/Hisokaqq/GFN", subFont, emeraldBrush, new PointF(960, 635), sf);
+                }
+
+                bmp.Save(outputPath, ImageFormat.Png);
+            }
         }
 
         private static async Task<List<DesktopShellEntry>> LoadDesktopManifestAsync(string manifestUrl)
@@ -376,7 +532,7 @@ namespace OpenGFN.Desktop
             return DefaultManifests.GetDefaultDesktopShells();
         }
 
-        private static async Task<string> DownloadBingWallpaperAsync(string baseDirectory)
+        private static async Task<string> DownloadBingWallpaperAsync(string wallDir)
         {
             try
             {
@@ -396,9 +552,7 @@ namespace OpenGFN.Desktop
                 }
 
                 string imageUrl = "https://www.bing.com" + suffix;
-                string dir = Path.Combine(baseDirectory, "Wallpapers");
-                Directory.CreateDirectory(dir);
-                string target = Path.Combine(dir, "bing_today.jpg");
+                string target = Path.Combine(wallDir, "bing_today.jpg");
                 string temp = target + ".tmp";
 
                 byte[] bytes = await Http.GetByteArrayAsync(imageUrl);

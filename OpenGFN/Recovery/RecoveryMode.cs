@@ -14,7 +14,7 @@ namespace OpenGFN.Recovery
             while (true)
             {
                 Console.WriteLine();
-                Console.WriteLine("=== OpenGFN Recovery Mode ===");
+                Console.WriteLine("=== GFN Unchained Recovery Console ===");
                 Console.WriteLine("1. Reset settings.json");
                 Console.WriteLine("2. Clear registry backups");
                 Console.WriteLine("3. Clear desktop shortcut backups");

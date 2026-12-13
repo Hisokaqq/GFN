@@ -25,8 +25,8 @@ namespace OpenGFN.Installers
             new AppEntry { Name = "NVIDIA Profile Inspector", FileExtension = "zip", ExeName = "nvidiaProfileInspector.exe", Run = "false", Url = "https://github.com/Orbmu2k/nvidiaProfileInspector/releases/latest/download/nvidiaProfileInspector.zip", Version = "2.4.0" },
             new AppEntry { Name = "Waterfox", FileExtension = "zip", ExeName = "waterfox.exe", Run = "false", Url = "https://salsanowfiles.work/zips/Waterfox.zip", Version = "1.0.1" },
             new AppEntry { Name = "EZManifest", FileExtension = "zip", ExeName = "EZManifest.exe", Run = "false", Url = "https://salsanowfiles.work/EZManifest/EZManifest-1.2.3.zip", Version = "1.2.3" },
-            new AppEntry { Name = "Heroic Launcher Epic Games Alternative", FileExtension = "exe", ExeName = "HeroicLauncherSalsaNOW.exe", Run = "false", Url = "https://salsanowfiles.work/exes/HeroicLauncherSalsaNOW.exe", Version = "1.0.0" },
-            new AppEntry { Name = "SalsaSteam 64-bit", FileExtension = "exe", ExeName = "SalsaSteamStartup.exe", Run = "false", Url = "https://salsanowfiles.work/exes/SalsaSteamStartup.exe", Version = "1.0.4" }
+            new AppEntry { Name = "Heroic Launcher", FileExtension = "exe", ExeName = "HeroicLauncherSalsaNOW.exe", Run = "false", Url = "https://salsanowfiles.work/exes/HeroicLauncherSalsaNOW.exe", Version = "1.0.0" },
+            new AppEntry { Name = "Steam 64-bit", FileExtension = "exe", ExeName = "SalsaSteamStartup.exe", Run = "false", Url = "https://salsanowfiles.work/exes/SalsaSteamStartup.exe", Version = "1.0.4" }
         };
 
         public static List<SilentAppEntry> GetDefaultSilentApps() => new List<SilentAppEntry>

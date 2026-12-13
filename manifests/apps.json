@@ -96,7 +96,7 @@
     "version": "1.2.3"
   },
   {
-    "name": "Heroic Launcher Epic Games Alternative",
+    "name": "Heroic Launcher",
     "fileExtension": "exe",
     "exeName": "HeroicLauncherSalsaNOW.exe",
     "run": "false",
@@ -104,7 +104,7 @@
     "version": "1.0.0"
   },
   {
-    "name": "SalsaSteam 64-bit",
+    "name": "Steam 64-bit",
     "fileExtension": "exe",
     "exeName": "SalsaSteamStartup.exe",
     "run": "false",

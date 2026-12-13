@@ -5,11 +5,13 @@
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
-    <AssemblyName>OpenGFN</AssemblyName>
+    <AssemblyName>GFNUnchained</AssemblyName>
     <RootNamespace>OpenGFN</RootNamespace>
-    <Version>1.0.0</Version>
-    <Authors>OpenGFN Contributors</Authors>
-    <Description>Open-source desktop environment and persistence utility for GeForce NOW Install-to-Play sessions.</Description>
+    <ApplicationIcon>Assets\GFNUnchained.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
+    <Authors>Hisokaqq</Authors>
+    <Product>GFN Unchained</Product>
+    <Description>GFN Unchained — Custom desktop environment, telemetry hub, and persistence engine for GeForce NOW.</Description>
   </PropertyGroup>
 
   <ItemGroup>

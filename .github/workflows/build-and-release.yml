@@ -31,17 +31,23 @@ jobs:
       - name: Stamp build version and build Release (x64)
         shell: pwsh
         run: |
-          $ver = "1.0.$env:GITHUB_RUN_NUMBER"
+          $ver = "1.1.$env:GITHUB_RUN_NUMBER"
           (Get-Content OpenGFN/OpenGFN.csproj) -replace '<Version>[^<]+</Version>', "<Version>$ver</Version>" | Set-Content OpenGFN/OpenGFN.csproj
-          .\publish.bat
+          dotnet build OpenGFN/OpenGFN.csproj -c Release -p:Platform=x64
+          dotnet build OpenGFN.Updater/OpenGFN.Updater.csproj -c Release -p:Platform=x64
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item OpenGFN/bin/x64/Release/net48/GFNUnchained.exe dist/GFNUnchained.exe -Force
+          Copy-Item OpenGFN.Updater/bin/x64/Release/net48/GFNUnchainedUpdater.exe dist/GFNUnchainedUpdater.exe -Force
+          Copy-Item dist/GFNUnchained.exe dist/OpenGFN.exe -Force
+          Copy-Item dist/GFNUnchainedUpdater.exe dist/OpenGFNUpdater.exe -Force
 
       - name: Publish rolling 'latest' GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "v1.0.$env:GITHUB_RUN_NUMBER"
-          gh release create $tag dist/OpenGFN.exe dist/OpenGFNUpdater.exe `
-            --title "OpenGFN $tag" `
-            --notes "Automated build from commit ${{ github.sha }}" `
+          $tag = "v1.1.$env:GITHUB_RUN_NUMBER"
+          gh release create $tag dist/GFNUnchained.exe dist/GFNUnchainedUpdater.exe dist/OpenGFN.exe dist/OpenGFNUpdater.exe `
+            --title "GFN Unchained $tag" `
+            --notes "Automated GFN Unchained build from commit ${{ github.sha }}" `
             --latest

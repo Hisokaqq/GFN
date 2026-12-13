@@ -9,23 +9,22 @@ namespace OpenGFN.Updater
 {
     internal static class Program
     {
-        // GitHub Releases latest OpenGFN.exe asset URL for Hisokaqq/GFN.
         private const string ReleaseUrl =
-            "https://github.com/Hisokaqq/GFN/releases/latest/download/OpenGFN.exe";
+            "https://github.com/Hisokaqq/GFN/releases/latest/download/GFNUnchained.exe";
 
         static async Task Main(string[] args)
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
 
             string baseDir = Directory.Exists(@"I:\")
-                ? @"I:\Apps\OpenGFN"
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenGFN");
+                ? @"I:\Apps\GFNUnchained"
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GFNUnchained");
 
             Directory.CreateDirectory(baseDir);
-            string targetExe = Path.Combine(baseDir, "OpenGFN.exe");
+            string targetExe = Path.Combine(baseDir, "GFNUnchained.exe");
             string tempExe = targetExe + ".tmp";
 
-            Console.WriteLine("OpenGFN Updater - Checking for latest release...");
+            Console.WriteLine("GFN Unchained Updater - Checking for latest release...");
 
             try
             {
@@ -47,18 +46,18 @@ namespace OpenGFN.Updater
                 if (File.Exists(targetExe))
                     File.Delete(targetExe);
                 File.Move(tempExe, targetExe);
-                Console.WriteLine("Updated OpenGFN.exe.");
+                Console.WriteLine("Updated GFNUnchained.exe.");
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Update check failed ({ex.Message}).");
                 if (!File.Exists(targetExe))
                 {
-                    Console.WriteLine("No cached OpenGFN.exe found. Press any key to exit.");
+                    Console.WriteLine("No cached GFNUnchained.exe found. Press any key to exit.");
                     Console.ReadKey(true);
                     return;
                 }
-                Console.WriteLine("Launching cached OpenGFN.exe...");
+                Console.WriteLine("Launching cached GFNUnchained.exe...");
             }
 
             Process.Start(new ProcessStartInfo

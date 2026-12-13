@@ -5,9 +5,12 @@
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
-    <AssemblyName>OpenGFNUpdater</AssemblyName>
+    <AssemblyName>GFNUnchainedUpdater</AssemblyName>
     <RootNamespace>OpenGFN.Updater</RootNamespace>
-    <Version>1.0.0</Version>
+    <ApplicationIcon>..\OpenGFN\Assets\GFNUnchained.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
+    <Authors>Hisokaqq</Authors>
+    <Product>GFN Unchained Updater</Product>
   </PropertyGroup>
 
   <ItemGroup>

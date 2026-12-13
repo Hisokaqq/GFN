@@ -12,7 +12,7 @@ namespace OpenGFN.Core
         {
             string logDir = Path.Combine(baseDirectory, "Logs");
             Directory.CreateDirectory(logDir);
-            _logFilePath = Path.Combine(logDir, "opengfn.log");
+            _logFilePath = Path.Combine(logDir, "gfn-unchained.log");
         }
 
         public static string LogFilePath => _logFilePath;

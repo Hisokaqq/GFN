@@ -43,8 +43,8 @@ namespace OpenGFN
 
         private static async Task RunMainAsync(string[] args)
         {
-            string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
-            Console.Title = $"OpenGFN v{version}";
+            string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
+            Console.Title = $"GFN Unchained v{version}";
 
             string customAppsJsonPath = null;
             bool openSettingsOnly = false;
@@ -55,15 +55,23 @@ namespace OpenGFN
                 {
                     customAppsJsonPath = args[++i];
                 }
-                else if (args[i] == "--settings")
+                else if (args[i] == "--settings" || args[i] == "--hub")
                 {
                     openSettingsOnly = true;
                 }
             }
 
-            string baseDir = ResolveBaseDirectory();
+            string baseDir = ResolveAndMigrateWorkspace();
             Logger.Initialize(baseDir);
             Settings.Load(baseDir);
+
+            // Auto-load persisted custom-apps.json from GFN Unchained Hub if no CLI --apps-json was passed
+            if (string.IsNullOrEmpty(customAppsJsonPath))
+            {
+                string hubCustomApps = Path.Combine(baseDir, "custom-apps.json");
+                if (File.Exists(hubCustomApps))
+                    customAppsJsonPath = hubCustomApps;
+            }
 
             if (openSettingsOnly)
             {
@@ -77,9 +85,7 @@ namespace OpenGFN
                 return;
             }
 
-            Console.WriteLine($"OpenGFN v{version} - Complete GeForce NOW Session Environment");
-            Console.WriteLine($"Workspace: {baseDir}");
-            Console.WriteLine();
+            PrintBanner(version, baseDir);
 
             if (!Directory.Exists(@"C:\Asgard"))
             {
@@ -95,7 +101,7 @@ namespace OpenGFN
 
             if (!TryAcquireSingleInstance())
             {
-                Logger.Warn("OpenGFN is already running in this session. Exiting...");
+                Logger.Warn("GFN Unchained is already running in this session. Exiting...");
                 await Task.Delay(2500);
                 return;
             }
@@ -157,23 +163,23 @@ namespace OpenGFN
 
                 await Task.WhenAll(gameSavesTask, desktopShellTask, desktopAppsTask, silentAppsTask);
 
-                // 6. Configure 64-bit Steam (SalsaSteam) or revert to 32-bit Steam
-                AppEntry salsaSteamEntry = await desktopAppsTask;
-                await SalsaSteamManager.ConfigureAndStartAsync(baseDir, salsaSteamEntry);
+                // 6. Configure 64-bit Steam or revert to 32-bit Steam
+                AppEntry steam64Entry = await desktopAppsTask;
+                await SalsaSteamManager.ConfigureAndStartAsync(baseDir, steam64Entry);
 
-                // 7. Create Settings & Steam shortcuts and apply wallpaper
+                // 7. Create GFN Unchained Hub & Steam shortcuts and apply signature wallpaper
                 DesktopManager.CreateDesktopAndStartShortcuts(Assembly.GetExecutingAssembly().Location);
-                await DesktopManager.ApplyWallpaperAsync(baseDir);
+                await DesktopManager.ApplyWallpaperAsync(baseDir, cts.Token);
 
                 // 8. Run user StartupBatch.bat and Jump Into Action target
                 StartupRunner.RunIfEnabled(baseDir);
                 await JumpIntoAction.RunIfConfiguredAsync();
 
-                Logger.Success("OpenGFN setup complete. All apps and session services are active.");
+                Logger.Success("GFN Unchained is ready. All apps and background services are active.");
 
                 if (Settings.Current.AutoHideConsole)
                 {
-                    Logger.Info("Hiding console window (running silently in background)...");
+                    Logger.Info("Stealth Boot active: hiding console window...");
                     await Task.Delay(1500);
                     IntPtr consoleHwnd = NativeMethods.GetConsoleWindow();
                     if (consoleHwnd != IntPtr.Zero)
@@ -199,14 +205,125 @@ namespace OpenGFN
             }
         }
 
-        private static string ResolveBaseDirectory()
+        private static void PrintBanner(string version, string baseDir)
         {
-            if (Directory.Exists(@"I:\"))
-                return @"I:\Apps\OpenGFN";
+            ConsoleColor prev = Console.ForegroundColor;
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.WriteLine("================================================================");
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine($"   GFN UNCHAINED v{version}  |  Cloud Desktop & Persistence Engine");
+            Console.ForegroundColor = ConsoleColor.Gray;
+            Console.WriteLine("   Created by Hisokaqq    |  https://github.com/Hisokaqq/GFN");
+            Console.WriteLine($"   Workspace: {baseDir}");
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.WriteLine("================================================================");
+            Console.ForegroundColor = prev;
+            Console.WriteLine();
+        }
 
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "OpenGFN");
+        public static string ResolveAndMigrateWorkspace(string driveRootOverride = null)
+        {
+            string root = driveRootOverride;
+            if (string.IsNullOrEmpty(root))
+            {
+                if (Directory.Exists(@"I:\"))
+                    root = @"I:\Apps";
+                else
+                    return Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "GFNUnchained");
+            }
+
+            string targetDir = Path.Combine(root, "GFNUnchained");
+            string legacyDir = Path.Combine(root, "OpenGFN");
+
+            if (!Directory.Exists(targetDir) && Directory.Exists(legacyDir))
+            {
+                MigrateLegacyWorkspaceSafe(legacyDir, targetDir);
+            }
+
+            Directory.CreateDirectory(targetDir);
+            return targetDir;
+        }
+
+        /// <summary>
+        /// Lock-safe migration from I:\Apps\OpenGFN -> I:\Apps\GFNUnchained
+        /// (works even while OpenGFN.exe is executing from I:\Apps\OpenGFN).
+        /// </summary>
+        public static void MigrateLegacyWorkspaceSafe(string legacyDir, string targetDir)
+        {
+            Directory.CreateDirectory(targetDir);
+
+            string[] subDirsToMigrate =
+            {
+                "PortableApps",
+                "SilentApps",
+                "Zxplorer",
+                "RegistryBackups",
+                "CustomRegistry",
+                "Game Saves",
+                "DesktopShortcuts",
+                "BackupShortcuts"
+            };
+
+            foreach (string sub in subDirsToMigrate)
+            {
+                string src = Path.Combine(legacyDir, sub);
+                string dst = Path.Combine(targetDir, sub);
+                if (!Directory.Exists(src) || Directory.Exists(dst))
+                    continue;
+
+                try
+                {
+                    Directory.Move(src, dst);
+                }
+                catch
+                {
+                    // Fallback copy if a subfolder handle is held open
+                    CopyDirectoryRecursive(src, dst);
+                }
+            }
+
+            // Purge retired shortcut names from migrated DesktopShortcuts store
+            string migratedShortcuts = Path.Combine(targetDir, "DesktopShortcuts");
+            if (Directory.Exists(migratedShortcuts))
+            {
+                string[] retiredBaks =
+                {
+                    "OpenGFN Settings.lnk.bak",
+                    "SalsaSteam 64-bit.lnk.bak",
+                    "Heroic Launcher Epic Games Alternative.lnk.bak"
+                };
+                foreach (string r in retiredBaks)
+                {
+                    string p = Path.Combine(migratedShortcuts, r);
+                    try { if (File.Exists(p)) File.Delete(p); } catch { }
+                }
+            }
+
+            string[] filesToCopy = { "settings.json", "StartupBatch.bat", "custom-apps.json" };
+            foreach (string f in filesToCopy)
+            {
+                string srcFile = Path.Combine(legacyDir, f);
+                string dstFile = Path.Combine(targetDir, f);
+                if (File.Exists(srcFile) && !File.Exists(dstFile))
+                {
+                    try { File.Copy(srcFile, dstFile); } catch { }
+                }
+            }
+        }
+
+        private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
+        {
+            Directory.CreateDirectory(targetDir);
+            foreach (string file in Directory.GetFiles(sourceDir))
+            {
+                try { File.Copy(file, Path.Combine(targetDir, Path.GetFileName(file)), overwrite: true); } catch { }
+            }
+            foreach (string sub in Directory.GetDirectories(sourceDir))
+            {
+                CopyDirectoryRecursive(sub, Path.Combine(targetDir, Path.GetFileName(sub)));
+            }
         }
 
         private static void ConfigureNetworking()
@@ -219,7 +336,7 @@ namespace OpenGFN
 
         private static async Task<bool> PromptRecoveryAsync()
         {
-            const string prompt = "Press DEL key for recovery mode";
+            const string prompt = "Press DEL key for GFN Unchained Recovery";
             DateTime end = DateTime.UtcNow.AddSeconds(1.5);
             int step = 0;
 
@@ -230,7 +347,7 @@ namespace OpenGFN
                     ConsoleKeyInfo key = Console.ReadKey(true);
                     if (key.Key == ConsoleKey.Delete)
                     {
-                        Console.Write("\r" + new string(' ', 50) + "\r");
+                        Console.Write("\r" + new string(' ', 56) + "\r");
                         return true;
                     }
                 }
@@ -240,7 +357,7 @@ namespace OpenGFN
                 await Task.Delay(100);
             }
 
-            Console.Write("\r" + new string(' ', 50) + "\r");
+            Console.Write("\r" + new string(' ', 56) + "\r");
             return false;
         }
 
@@ -248,7 +365,7 @@ namespace OpenGFN
         {
             try
             {
-                _singleInstanceMutex = new Mutex(false, @"Local\OpenGFN_SingleInstance");
+                _singleInstanceMutex = new Mutex(false, @"Local\GFNUnchained_SingleInstance");
                 return _singleInstanceMutex.WaitOne(0);
             }
             catch (AbandonedMutexException)

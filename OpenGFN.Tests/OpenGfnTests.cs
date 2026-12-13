@@ -480,12 +480,12 @@ namespace OpenGFN.Tests
                 Assert.Equal(14, apps.Count);
                 Assert.Equal(14, DefaultManifests.GetDefaultDesktopApps().Count);
                 Assert.Contains(apps, a => a.Name == "Waterfox");
-                Assert.Contains(apps, a => a.Name == "SalsaSteam 64-bit");
+                Assert.Contains(apps, a => a.Name == "Steam 64-bit");
                 Assert.Contains(apps, a => a.Name == "7-Zip");
                 Assert.Contains(apps, a => a.Name == "PeaZip File Explorer Archiver");
                 Assert.Contains(apps, a => a.Name == "NVIDIA Profile Inspector");
                 Assert.Contains(apps, a => a.Name == "FDM");
-                Assert.Contains(apps, a => a.Name == "Heroic Launcher Epic Games Alternative");
+                Assert.Contains(apps, a => a.Name == "Heroic Launcher");
             }
 
             // 2. Silent apps (Powershell, Open-Shell, SetUserFTA)

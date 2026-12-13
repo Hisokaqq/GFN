@@ -100,12 +100,14 @@ namespace OpenGFN.Steam
 
             if (File.Exists(exePath))
             {
+                string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+                string legacyShortcut = Path.Combine(desktopDir, "SalsaSteam 64-bit.lnk");
+                try { if (File.Exists(legacyShortcut)) File.Delete(legacyShortcut); } catch { }
+
                 string shortcutName = (entry != null && !string.IsNullOrWhiteSpace(entry.Name))
                     ? entry.Name
-                    : "SalsaSteam 64-bit";
-                string desktopShortcut = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-                    $"{shortcutName}.lnk");
+                    : "Steam 64-bit";
+                string desktopShortcut = Path.Combine(desktopDir, $"{shortcutName}.lnk");
                 if (!File.Exists(desktopShortcut))
                     NativeMethods.CreateShortcut(desktopShortcut, exePath, baseDirectory);
             }
