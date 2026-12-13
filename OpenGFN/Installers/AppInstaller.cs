@@ -90,6 +90,10 @@ namespace OpenGFN.Installers
             if (app == null || string.IsNullOrWhiteSpace(app.Name) || string.IsNullOrWhiteSpace(app.Url))
                 return;
 
+            var sw = Stopwatch.StartNew();
+            long downloadedBytes = 0;
+            string note = "cached";
+
             try
             {
                 string ext = (app.FileExtension ?? string.Empty).Trim().ToLowerInvariant();
@@ -106,8 +110,12 @@ namespace OpenGFN.Installers
                     if (!File.Exists(exePath) || NeedsUpdate(markerPath, versionKey))
                     {
                         Logger.Info($"Downloading {app.Name} ({versionKey})...");
-                        if (await DownloadAndSwapAsync(app.Url, exePath))
+                        (bool swapped, long bytes) = await DownloadAndSwapAsync(app.Url, exePath);
+                        downloadedBytes = bytes;
+                        note = "downloaded";
+                        if (swapped)
                             File.WriteAllText(markerPath, versionKey);
+                        Logger.Info($"Installed {app.Name} in {BootProfiler.FormatDuration(sw.Elapsed)} ({BootProfiler.FormatSizeWithGb(downloadedBytes)}).");
                     }
                     else
                     {
@@ -132,10 +140,13 @@ namespace OpenGFN.Installers
                             SafeDeleteDirectory(appDir);
 
                         string zipPath = appDir + ".zip";
-                        await DownloadAndSwapAsync(app.Url, zipPath);
+                        (_, long bytes) = await DownloadAndSwapAsync(app.Url, zipPath);
+                        downloadedBytes = bytes;
+                        note = "downloaded+extracted";
                         ZipFile.ExtractToDirectory(zipPath, appDir);
                         File.Delete(zipPath);
                         File.WriteAllText(markerPath, versionKey);
+                        Logger.Info($"Installed {app.Name} in {BootProfiler.FormatDuration(sw.Elapsed)} ({BootProfiler.FormatSizeWithGb(downloadedBytes)}).");
                     }
                     else
                     {
@@ -153,7 +164,13 @@ namespace OpenGFN.Installers
             }
             catch (Exception ex)
             {
+                note = "failed";
                 Logger.Error($"{app.Name} install failed: {ex.Message}");
+            }
+            finally
+            {
+                sw.Stop();
+                BootProfiler.RecordItem($"App: {app.Name}", sw.Elapsed, downloadedBytes, note);
             }
         }
 
@@ -169,9 +186,10 @@ namespace OpenGFN.Installers
             return Directory.GetFiles(appDir, exeName, SearchOption.AllDirectories).FirstOrDefault();
         }
 
-        private static async Task<bool> DownloadAndSwapAsync(string url, string destinationPath)
+        private static async Task<(bool Swapped, long Bytes)> DownloadAndSwapAsync(string url, string destinationPath)
         {
             string tempPath = destinationPath + ".tmp";
+            long bytes = 0;
             using (HttpResponseMessage response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
             {
                 response.EnsureSuccessStatusCode();
@@ -179,6 +197,7 @@ namespace OpenGFN.Installers
                 using (FileStream output = File.Create(tempPath))
                 {
                     await input.CopyToAsync(output);
+                    bytes = output.Length;
                 }
             }
 
@@ -189,7 +208,7 @@ namespace OpenGFN.Installers
                     if (File.Exists(destinationPath))
                         File.Delete(destinationPath);
                     File.Move(tempPath, destinationPath);
-                    return true;
+                    return (true, bytes);
                 }
                 catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < 4)
                 {
@@ -201,11 +220,11 @@ namespace OpenGFN.Installers
                     if (!File.Exists(destinationPath))
                         throw;
                     Logger.Warn($"{Path.GetFileName(destinationPath)} is currently in use; keeping existing binary.");
-                    return false;
+                    return (false, bytes);
                 }
             }
 
-            return false;
+            return (false, bytes);
         }
 
         private static bool NeedsUpdate(string markerPath, string targetVersion)

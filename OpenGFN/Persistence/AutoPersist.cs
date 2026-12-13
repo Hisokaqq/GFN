@@ -52,6 +52,7 @@ namespace OpenGFN.Persistence
 
             List<RegistryEntry> entries;
             int intervalSeconds;
+            var restoreWatch = Stopwatch.StartNew();
             try
             {
                 (entries, intervalSeconds) = await LoadConfigAsync(registryManifestUrl, fallbackIntervalSeconds);
@@ -77,11 +78,13 @@ namespace OpenGFN.Persistence
                     }
 
                     ApplyCustomRegistryFiles(baseDirectory);
-                    Logger.Success("Initial registry restore complete.");
+                    Logger.Success($"Initial registry restore complete ({BootProfiler.FormatDuration(restoreWatch.Elapsed)}).");
                 }
             }
             finally
             {
+                restoreWatch.Stop();
+                BootProfiler.RecordStage("Initial Registry Restore", restoreWatch.Elapsed);
                 initialRestoreSignal?.TrySetResult(true);
             }
 

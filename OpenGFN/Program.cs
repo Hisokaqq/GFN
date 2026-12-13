@@ -123,6 +123,9 @@ namespace OpenGFN
                 return;
             }
 
+            Logger.WriteSessionHeader(version);
+            BootProfiler.Reset();
+
             SteamDetach.DisarmOverlay();
             SteamManager.ApplySteamInputPreference(Settings.Current.SteamInputEnabled);
 
@@ -158,60 +161,75 @@ namespace OpenGFN
                 _ = Task.Run(() => NvidiaManager.ApplyMaxPerformanceProfile());
 
                 // 3. Configure Game Save directory junctions on I:\
-                Task gameSavesTask = GameSavesManager.SetupGameSavesAsync(
-                    baseDir,
-                    Settings.Current.GameSavesManifestUrl);
+                Task gameSavesTask = BootProfiler.TimeStageAsync("Game Saves Junctions", () =>
+                    GameSavesManager.SetupGameSavesAsync(
+                        baseDir,
+                        Settings.Current.GameSavesManifestUrl));
 
                 // 4. Sync desktop shortcuts (.bak mode)
-                shortcutSync.Start();
+                BootProfiler.TimeStage("Desktop Shortcut Sync", () => shortcutSync.Start());
 
                 // 5. Parallel installation of Desktop Shell, 14 Desktop Apps, and Silent Tools (pwsh, Open-Shell, SetUserFTA)
-                Task desktopShellTask = DesktopManager.InstallAndStartDesktopShellAsync(
-                    baseDir,
-                    Settings.Current.DesktopManifestUrl,
-                    cts.Token);
+                Task desktopShellTask = BootProfiler.TimeStageAsync("Desktop Shell (Zxplorer)", () =>
+                    DesktopManager.InstallAndStartDesktopShellAsync(
+                        baseDir,
+                        Settings.Current.DesktopManifestUrl,
+                        cts.Token));
 
-                Task<AppEntry> desktopAppsTask = AppInstaller.InstallAllAsync(
-                    Path.Combine(baseDir, "PortableApps"),
-                    Settings.Current.AppsManifestUrl,
-                    customAppsJsonPath);
+                Task<AppEntry> desktopAppsTask = BootProfiler.TimeStageAsync("Desktop Apps (PortableApps)", () =>
+                    AppInstaller.InstallAllAsync(
+                        Path.Combine(baseDir, "PortableApps"),
+                        Settings.Current.AppsManifestUrl,
+                        customAppsJsonPath));
 
-                Task silentAppsTask = SilentAppInstaller.InstallAndConfigureAsync(
-                    baseDir,
-                    Settings.Current.SilentAppsManifestUrl);
+                Task silentAppsTask = BootProfiler.TimeStageAsync("Silent Tools (pwsh/Open-Shell)", () =>
+                    SilentAppInstaller.InstallAndConfigureAsync(
+                        baseDir,
+                        Settings.Current.SilentAppsManifestUrl));
 
                 await Task.WhenAll(gameSavesTask, desktopShellTask, desktopAppsTask, silentAppsTask);
 
                 // 5b. Wait briefly for initial registry restore and Explorer taskbar so Open-Shell
                 // applies our GFN Unchained Start Menu (with working Shutdown Session) cleanly.
-                await Task.WhenAny(initialRegistryRestored.Task, Task.Delay(5000, cts.Token));
-                DateTime shellDeadline = DateTime.UtcNow.AddSeconds(5);
-                while (DateTime.UtcNow < shellDeadline && !DesktopManager.IsDesktopAvailable() && !cts.Token.IsCancellationRequested)
+                await BootProfiler.TimeStageAsync("Open-Shell Start Menu Setup", async () =>
                 {
-                    await Task.Delay(250, cts.Token);
-                }
-                SilentAppInstaller.ConfigureAndStartOpenShell(baseDir, Assembly.GetExecutingAssembly().Location);
+                    await Task.WhenAny(initialRegistryRestored.Task, Task.Delay(5000, cts.Token));
+                    DateTime shellDeadline = DateTime.UtcNow.AddSeconds(5);
+                    while (DateTime.UtcNow < shellDeadline && !DesktopManager.IsDesktopAvailable() && !cts.Token.IsCancellationRequested)
+                    {
+                        await Task.Delay(250, cts.Token);
+                    }
+                    SilentAppInstaller.ConfigureAndStartOpenShell(baseDir, Assembly.GetExecutingAssembly().Location);
+                });
 
                 // 6. Configure 64-bit Steam or revert to 32-bit Steam
                 AppEntry steam64Entry = await desktopAppsTask;
-                await SalsaSteamManager.ConfigureAndStartAsync(baseDir, steam64Entry);
+                await BootProfiler.TimeStageAsync("Steam Configuration", () =>
+                    SalsaSteamManager.ConfigureAndStartAsync(baseDir, steam64Entry));
 
                 // 7. Create GFN Unchained Hub & Steam shortcuts, persist repaired shortcuts, refresh shell icons, and apply signature wallpaper
-                DesktopManager.CreateDesktopAndStartShortcuts(Assembly.GetExecutingAssembly().Location);
-                shortcutSync.SyncDesktopNow();
-                NativeMethods.RefreshShellIcons();
-                await DesktopManager.ApplyWallpaperAsync(baseDir, cts.Token);
+                await BootProfiler.TimeStageAsync("Shortcuts & Wallpaper", async () =>
+                {
+                    DesktopManager.CreateDesktopAndStartShortcuts(Assembly.GetExecutingAssembly().Location);
+                    shortcutSync.SyncDesktopNow();
+                    NativeMethods.RefreshShellIcons();
+                    await DesktopManager.ApplyWallpaperAsync(baseDir, cts.Token);
+                });
 
                 // 8. Run user StartupBatch.bat and Jump Into Action target
-                StartupRunner.RunIfEnabled(baseDir);
-                await JumpIntoAction.RunIfConfiguredAsync();
+                await BootProfiler.TimeStageAsync("Startup Batch & Auto-Launch", async () =>
+                {
+                    StartupRunner.RunIfEnabled(baseDir);
+                    await JumpIntoAction.RunIfConfiguredAsync();
+                });
 
                 Logger.Success("GFN Unchained is ready. All apps and background services are active.");
+                BootProfiler.LogSummary(baseDir);
 
                 if (Settings.Current.AutoHideConsole)
                 {
-                    Logger.Info("Stealth Boot active: hiding console window...");
-                    await Task.Delay(1500);
+                    Logger.Info("Stealth Boot active: hiding console window (check Hub -> View Session Log anytime)...");
+                    await Task.Delay(2500);
                     IntPtr consoleHwnd = NativeMethods.GetConsoleWindow();
                     if (consoleHwnd != IntPtr.Zero)
                         NativeMethods.ShowWindow(consoleHwnd, NativeMethods.SW_HIDE);

@@ -100,6 +100,10 @@ namespace OpenGFN.Installers
             if (app == null || string.IsNullOrWhiteSpace(app.Name) || string.IsNullOrWhiteSpace(app.Url))
                 return;
 
+            var sw = Stopwatch.StartNew();
+            long downloadedBytes = 0;
+            string note = "cached";
+
             try
             {
                 string versionKey = string.IsNullOrWhiteSpace(app.Version) ? "1.0.0" : app.Version.Trim();
@@ -120,10 +124,12 @@ namespace OpenGFN.Installers
                             Directory.Delete(appDir, recursive: true);
 
                         string zipPath = appDir + ".zip";
-                        await DownloadFileAsync(app.Url, zipPath);
+                        downloadedBytes = await DownloadFileAsync(app.Url, zipPath);
+                        note = "downloaded+extracted";
                         ZipFile.ExtractToDirectory(zipPath, appDir);
                         File.Delete(zipPath);
                         File.WriteAllText(marker, versionKey);
+                        Logger.Info($"Installed silent package {app.Name} in {BootProfiler.FormatDuration(sw.Elapsed)} ({BootProfiler.FormatSizeWithGb(downloadedBytes)}).");
                     }
 
                     string exePath = Path.Combine(appDir, $"{app.FileName}.{app.FileExtension}");
@@ -141,8 +147,10 @@ namespace OpenGFN.Installers
                         !string.Equals(File.ReadAllText(marker).Trim(), versionKey, StringComparison.OrdinalIgnoreCase))
                     {
                         Logger.Info($"Downloading silent tool: {app.Name} ({versionKey})...");
-                        await DownloadFileAsync(app.Url, filePath);
+                        downloadedBytes = await DownloadFileAsync(app.Url, filePath);
+                        note = "downloaded";
                         File.WriteAllText(marker, versionKey);
+                        Logger.Info($"Downloaded silent tool {app.Name} in {BootProfiler.FormatDuration(sw.Elapsed)} ({BootProfiler.FormatSizeWithGb(downloadedBytes)}).");
                     }
 
                     if (shouldRun && File.Exists(filePath) && RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -153,7 +161,13 @@ namespace OpenGFN.Installers
             }
             catch (Exception ex)
             {
+                note = "failed";
                 Logger.Warn($"Silent tool '{app.Name}' install failed: {ex.Message}");
+            }
+            finally
+            {
+                sw.Stop();
+                BootProfiler.RecordItem($"Silent: {app.Name}", sw.Elapsed, downloadedBytes, note);
             }
         }
 
@@ -579,9 +593,10 @@ namespace OpenGFN.Installers
             return DefaultManifests.GetDefaultSilentApps();
         }
 
-        private static async Task DownloadFileAsync(string url, string destinationPath)
+        private static async Task<long> DownloadFileAsync(string url, string destinationPath)
         {
             string temp = destinationPath + ".tmp";
+            long bytes = 0;
             using (HttpResponseMessage resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
             {
                 resp.EnsureSuccessStatusCode();
@@ -589,12 +604,14 @@ namespace OpenGFN.Installers
                 using (FileStream output = File.Create(temp))
                 {
                     await input.CopyToAsync(output);
+                    bytes = output.Length;
                 }
             }
 
             if (File.Exists(destinationPath))
                 File.Delete(destinationPath);
             File.Move(temp, destinationPath);
+            return bytes;
         }
     }
 }

@@ -17,6 +17,24 @@ namespace OpenGFN.Core
 
         public static string LogFilePath => _logFilePath;
 
+        public static void WriteSessionHeader(string version)
+        {
+            if (string.IsNullOrEmpty(_logFilePath))
+                return;
+
+            string header = $"{Environment.NewLine}--- GFN Unchained v{version} session started at {DateTime.Now:yyyy-MM-dd HH:mm:ss} ---{Environment.NewLine}";
+            lock (SyncLock)
+            {
+                try
+                {
+                    File.AppendAllText(_logFilePath, header);
+                }
+                catch
+                {
+                }
+            }
+        }
+
         public static void Info(string message) => Write("INFO", message, ConsoleColor.Gray);
         public static void Success(string message) => Write("OK", message, ConsoleColor.Green);
         public static void Warn(string message) => Write("WARN", message, ConsoleColor.Yellow);

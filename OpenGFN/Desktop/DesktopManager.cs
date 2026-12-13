@@ -79,6 +79,10 @@ namespace OpenGFN.Desktop
                 if (shell == null || string.IsNullOrWhiteSpace(shell.Name) || string.IsNullOrWhiteSpace(shell.Url))
                     continue;
 
+                var shellWatch = Stopwatch.StartNew();
+                long shellBytes = 0;
+                string shellNote = "cached";
+
                 try
                 {
                     string appDir = Path.Combine(baseDirectory, shell.Name);
@@ -106,12 +110,15 @@ namespace OpenGFN.Desktop
                             using (FileStream output = File.Create(tempZip))
                             {
                                 await input.CopyToAsync(output);
+                                shellBytes = output.Length;
                             }
                         }
 
                         ZipFile.ExtractToDirectory(tempZip, appDir);
                         File.Delete(tempZip);
                         File.WriteAllText(markerFile, remoteId);
+                        shellNote = "downloaded+extracted";
+                        Logger.Info($"Installed desktop shell {shell.Name} in {BootProfiler.FormatDuration(shellWatch.Elapsed)} ({BootProfiler.FormatSizeWithGb(shellBytes)}).");
                     }
 
                     // Purge any bundled SalsaNOW wallpaper images inside the extracted shell package
@@ -136,7 +143,13 @@ namespace OpenGFN.Desktop
                 }
                 catch (Exception ex)
                 {
+                    shellNote = "failed";
                     Logger.Warn($"Custom desktop shell '{shell.Name}' failed ({ex.Message}); falling back to explorer.exe.");
+                }
+                finally
+                {
+                    shellWatch.Stop();
+                    BootProfiler.RecordItem($"Shell: {shell.Name}", shellWatch.Elapsed, shellBytes, shellNote);
                 }
             }
 

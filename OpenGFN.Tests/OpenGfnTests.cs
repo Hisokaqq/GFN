@@ -584,6 +584,42 @@ namespace OpenGFN.Tests
             }));
         }
 
+        [Fact]
+        public void BootProfiler_ReportsSlowestStageSlowestItemAndGbStorage()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "gfn_prof_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string portableDir = Path.Combine(tempDir, "PortableApps");
+                Directory.CreateDirectory(portableDir);
+                File.WriteAllBytes(Path.Combine(portableDir, "dummy.bin"), new byte[2 * 1024 * 1024]); // 2 MB
+
+                BootProfiler.Reset();
+                BootProfiler.RecordStage("Desktop Shortcut Sync", TimeSpan.FromMilliseconds(180));
+                BootProfiler.RecordStage("Desktop Apps (PortableApps)", TimeSpan.FromSeconds(8.42));
+                BootProfiler.RecordItem("App: Explorer++", TimeSpan.FromMilliseconds(450), 0, "cached");
+                BootProfiler.RecordItem("App: Waterfox", TimeSpan.FromSeconds(6.15), 120L * 1024 * 1024, "downloaded+extracted");
+
+                Assert.Equal("Desktop Apps (PortableApps)", BootProfiler.GetSlowestStage().Name);
+                Assert.Equal("App: Waterfox", BootProfiler.GetSlowestItem().Name);
+                Assert.Equal(120L * 1024 * 1024, BootProfiler.GetTotalDownloadedBytes());
+
+                List<string> lines = BootProfiler.BuildSummaryLines(tempDir, TimeSpan.FromSeconds(10.25));
+                string joined = string.Join("\n", lines);
+
+                Assert.Contains("Total Boot Time : 10.25 s", joined);
+                Assert.Contains("Slowest Stage   : Desktop Apps (PortableApps) (8.42 s)", joined);
+                Assert.Contains("Slowest Item    : App: Waterfox (6.15 s", joined);
+                Assert.Contains("GB", joined);
+                Assert.Contains("PortableApps", joined);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
         private static byte[] CreateZipWithFile(string entryName, string content)
         {
             using (var ms = new MemoryStream())
