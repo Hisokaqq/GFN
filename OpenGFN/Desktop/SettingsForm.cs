@@ -112,9 +112,9 @@ namespace OpenGFN.Desktop
             string[] navLabels =
             {
                 "⚡  Quick Actions",
-                "🎮  Engine & Gaming",
+                "🎮  Engine && Gaming",
                 "🎨  Wallpaper Studio",
-                "🚀  Startup & Custom Apps"
+                "🚀  Startup && Apps"
             };
             _navButtons = new Button[navLabels.Length];
             for (int i = 0; i < navLabels.Length; i++)
@@ -199,7 +199,7 @@ namespace OpenGFN.Desktop
 
             var lblSub = new Label
             {
-                Text = "Cloud Desktop, Telemetry & Persistence Control Hub  •  by Hisokaqq",
+                Text = "Cloud Desktop, Telemetry && Persistence Control Hub  •  by Hisokaqq",
                 Font = new Font("Segoe UI", 8.8f),
                 ForeColor = Emerald,
                 Location = new Point(20, 43),
@@ -250,32 +250,26 @@ namespace OpenGFN.Desktop
             var lblSec1 = CreateSectionLabel("Quick Session Actions", new Point(20, 16));
 
             var btnFolder = CreateCardButton("📂  Open Unchained Folder", new Point(20, 48), new Size(260, 44));
-            btnFolder.Click += (s, e) =>
-                SteamDetach.StartClean(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{_baseDirectory}\"" });
+            btnFolder.Click += (s, e) => OpenDirectoryInPortableExplorer(_baseDirectory);
 
             var btnPwsh = CreateCardButton("💻  Launch PowerShell 7 (pwsh)", new Point(296, 48), new Size(260, 44));
-            btnPwsh.Click += (s, e) =>
-            {
-                string pwsh = Path.Combine(_baseDirectory, "SilentApps", "Powershell", "pwsh.exe");
-                SteamDetach.StartClean(new ProcessStartInfo
-                {
-                    FileName = File.Exists(pwsh) ? pwsh : "powershell.exe",
-                    WorkingDirectory = _baseDirectory
-                });
-            };
+            btnPwsh.Click += (s, e) => LaunchPowerShell7();
 
             var btnLog = CreateCardButton("📜  View Session Log", new Point(20, 102), new Size(260, 44));
-            btnLog.Click += (s, e) =>
-            {
-                if (!string.IsNullOrEmpty(Logger.LogFilePath) && File.Exists(Logger.LogFilePath))
-                    SteamDetach.StartClean(new ProcessStartInfo { FileName = "notepad.exe", Arguments = $"\"{Logger.LogFilePath}\"" });
-            };
+            btnLog.Click += (s, e) => OpenSessionLog();
 
-            var btnCleanCache = CreateCardButton("🧹  Clean Temp & DXCache", new Point(296, 102), new Size(260, 44));
+            var btnCleanCache = CreateCardButton("🧹  Clean Temp && DXCache", new Point(296, 102), new Size(260, 44));
             btnCleanCache.Click += (s, e) =>
             {
-                GameSavesManager.RemoveDxCacheBloat(Path.Combine(_baseDirectory, "Game Saves"));
-                MessageBox.Show("Cleaned persisted DXCache bloat.", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                try
+                {
+                    GameSavesManager.RemoveDxCacheBloat(Path.Combine(_baseDirectory, "Game Saves"));
+                    MessageBox.Show("Cleaned persisted DXCache bloat.", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Could not clean cache: {ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             };
 
             var lblSec2 = CreateSectionLabel("Jump Into Action (Auto-Launch After Boot)", new Point(20, 174));
@@ -311,11 +305,11 @@ namespace OpenGFN.Desktop
         private Panel BuildEnginePage()
         {
             var page = new Panel();
-            var lbl = CreateSectionLabel("Engine, Steam & Performance Modules", new Point(20, 16));
+            var lbl = CreateSectionLabel("Engine, Steam && Performance Modules", new Point(20, 16));
 
             _chkSteam64 = new CheckBox
             {
-                Text = "Enable 64-bit Steam Mode (required for CS2, Deadlock & newer Denuvo titles — next session)",
+                Text = "Enable 64-bit Steam Mode (required for CS2, Deadlock && newer Denuvo titles — next session)",
                 Checked = Settings.Current.Steam64Enabled,
                 Location = new Point(24, 56),
                 AutoSize = true
@@ -347,7 +341,7 @@ namespace OpenGFN.Desktop
 
             _chkDotNet = new CheckBox
             {
-                Text = "Auto-provision .NET 6.0 – 10.0 WindowsDesktop & ASP.NET Core Runtimes",
+                Text = "Auto-provision .NET 6.0 – 10.0 WindowsDesktop && ASP.NET Core Runtimes",
                 Checked = Settings.Current.InstallDotNetRuntimes,
                 Location = new Point(24, 200),
                 AutoSize = true
@@ -464,13 +458,21 @@ namespace OpenGFN.Desktop
             var btnRunBatchNow = CreateCardButton("▶ Test Script Now", new Point(416, 36), new Size(140, 26));
             btnRunBatchNow.Click += (s, e) =>
             {
-                SaveSettings();
-                SteamDetach.StartClean(new ProcessStartInfo
+                try
                 {
-                    FileName = "cmd.exe",
-                    Arguments = $"/c \"{StartupRunner.GetBatchPath(_baseDirectory)}\"",
-                    WorkingDirectory = _baseDirectory
-                });
+                    SaveSettings();
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = $"/k \"{StartupRunner.GetBatchPath(_baseDirectory)}\"",
+                        WorkingDirectory = _baseDirectory,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Could not run StartupBatch.bat: {ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             };
 
             var lblCustom = CreateSectionLabel("Add Custom Portable App (persisted on I:\\)", new Point(20, 212));
@@ -561,6 +563,205 @@ namespace OpenGFN.Desktop
                 useBuiltInFallback: false);
 
             MessageBox.Show($"Installed '{name}' and saved to custom-apps.json!", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void OpenDirectoryInPortableExplorer(string directory)
+        {
+            try
+            {
+                Directory.CreateDirectory(directory);
+                string portableRoot = Path.Combine(_baseDirectory, "PortableApps");
+
+                // GeForce NOW restricts built-in explorer.exe folder browsing; prefer portable Explorer++ or PeaZip.
+                string explorerPp = FindPortableBinary(Path.Combine(portableRoot, "Explorer++"), "Explorer++.exe");
+                if (!string.IsNullOrEmpty(explorerPp))
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = explorerPp,
+                        Arguments = $"\"{directory}\"",
+                        WorkingDirectory = Path.GetDirectoryName(explorerPp),
+                        UseShellExecute = true
+                    });
+                    return;
+                }
+
+                string peazip = FindPortableBinary(Path.Combine(portableRoot, "PeaZip File Explorer Archiver"), "PeaZip File Explorer Archiver.exe");
+                if (!string.IsNullOrEmpty(peazip))
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = peazip,
+                        Arguments = $"\"{directory}\"",
+                        WorkingDirectory = Path.GetDirectoryName(peazip),
+                        UseShellExecute = true
+                    });
+                    return;
+                }
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"\"{directory}\"",
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not open folder '{directory}': {ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void LaunchPowerShell7()
+        {
+            try
+            {
+                // UseShellExecute = true allocates a brand-new visible console window instead of inheriting our hidden console.
+                string pwsh = FindPortableBinary(Path.Combine(_baseDirectory, "SilentApps", "Powershell"), "pwsh.exe");
+                if (!string.IsNullOrEmpty(pwsh))
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = pwsh,
+                        Arguments = $"-NoExit -WorkingDirectory \"{_baseDirectory}\"",
+                        WorkingDirectory = _baseDirectory,
+                        UseShellExecute = true
+                    });
+                    return;
+                }
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    WorkingDirectory = _baseDirectory,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not launch PowerShell 7: {ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OpenSessionLog()
+        {
+            try
+            {
+                string logPath = Logger.LogFilePath;
+                if (string.IsNullOrEmpty(logPath) || !File.Exists(logPath))
+                {
+                    MessageBox.Show("No session log file exists yet.", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                // Built-in dark log viewer avoids GeForce NOW's AppLocker block on Windows notepad.exe.
+                var viewer = new Form
+                {
+                    Text = $"GFN Unchained Session Log — {Path.GetFileName(logPath)}",
+                    Size = new Size(760, 500),
+                    StartPosition = FormStartPosition.CenterParent,
+                    BackColor = BgDark,
+                    ForeColor = Color.WhiteSmoke
+                };
+
+                var txt = new TextBox
+                {
+                    Multiline = true,
+                    ReadOnly = true,
+                    ScrollBars = ScrollBars.Both,
+                    WordWrap = false,
+                    Font = new Font("Consolas", 9.2f),
+                    Dock = DockStyle.Fill,
+                    BackColor = InputBg,
+                    ForeColor = Color.FromArgb(167, 243, 208),
+                    BorderStyle = BorderStyle.None
+                };
+
+                void LoadLogText()
+                {
+                    try
+                    {
+                        using (var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        using (var sr = new StreamReader(fs, Encoding.UTF8))
+                        {
+                            txt.Text = sr.ReadToEnd();
+                            txt.SelectionStart = txt.TextLength;
+                            txt.ScrollToCaret();
+                        }
+                    }
+                    catch (Exception readEx)
+                    {
+                        txt.Text = $"Could not read log: {readEx.Message}";
+                    }
+                }
+
+                var bottom = new Panel
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = 46,
+                    BackColor = SidebarBg
+                };
+
+                var btnRefresh = CreateCardButton("Refresh", new Point(12, 8), new Size(96, 30));
+                btnRefresh.Click += (s, e) => LoadLogText();
+
+                var btnCopy = CreateCardButton("Copy All", new Point(116, 8), new Size(96, 30));
+                btnCopy.Click += (s, e) =>
+                {
+                    if (!string.IsNullOrEmpty(txt.Text))
+                        Clipboard.SetText(txt.Text);
+                };
+
+                var btnNpp = CreateCardButton("Open in Notepad++", new Point(220, 8), new Size(156, 30));
+                btnNpp.Click += (s, e) =>
+                {
+                    string npp = FindPortableBinary(Path.Combine(_baseDirectory, "PortableApps", "Notepad++"), "notepad++.exe");
+                    if (!string.IsNullOrEmpty(npp))
+                    {
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = npp,
+                            Arguments = $"\"{logPath}\"",
+                            WorkingDirectory = Path.GetDirectoryName(npp),
+                            UseShellExecute = true
+                        });
+                    }
+                    else
+                    {
+                        MessageBox.Show("Portable Notepad++ is not installed yet.", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                };
+
+                bottom.Controls.AddRange(new Control[] { btnRefresh, btnCopy, btnNpp });
+                viewer.Controls.Add(txt);
+                viewer.Controls.Add(bottom);
+
+                LoadLogText();
+                viewer.Show(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not open session log: {ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private static string FindPortableBinary(string rootDir, string exeName)
+        {
+            if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir))
+                return null;
+
+            string direct = Path.Combine(rootDir, exeName);
+            if (File.Exists(direct))
+                return direct;
+
+            try
+            {
+                foreach (string file in Directory.GetFiles(rootDir, exeName, SearchOption.AllDirectories))
+                    return file;
+            }
+            catch { }
+
+            return null;
         }
 
         private void SelectPage(int index)

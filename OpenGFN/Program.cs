@@ -78,6 +78,7 @@ namespace OpenGFN
                 IntPtr settingsConsole = NativeMethods.GetConsoleWindow();
                 if (settingsConsole != IntPtr.Zero)
                     NativeMethods.ShowWindow(settingsConsole, NativeMethods.SW_HIDE);
+                NativeMethods.FreeConsole();
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
