@@ -26,7 +26,8 @@ namespace OpenGFN.Installers
             new AppEntry { Name = "Waterfox", FileExtension = "zip", ExeName = "waterfox.exe", Run = "false", Url = "https://salsanowfiles.work/zips/Waterfox.zip", Version = "1.0.1" },
             new AppEntry { Name = "EZManifest", FileExtension = "zip", ExeName = "EZManifest.exe", Run = "false", Url = "https://salsanowfiles.work/EZManifest/EZManifest-1.2.3.zip", Version = "1.2.3" },
             new AppEntry { Name = "Heroic Launcher", FileExtension = "exe", ExeName = "HeroicLauncherSalsaNOW.exe", Run = "false", Url = "https://salsanowfiles.work/exes/HeroicLauncherSalsaNOW.exe", Version = "1.0.0" },
-            new AppEntry { Name = "Steam 64-bit", FileExtension = "exe", ExeName = "SalsaSteamStartup.exe", Run = "false", Url = "https://salsanowfiles.work/exes/SalsaSteamStartup.exe", Version = "1.0.4" }
+            new AppEntry { Name = "Steam 64-bit", FileExtension = "exe", ExeName = "SalsaSteamStartup.exe", Run = "false", Url = "https://salsanowfiles.work/exes/SalsaSteamStartup.exe", Version = "1.0.4" },
+            new AppEntry { Name = "Antigravity CLI", FileExtension = "exe", ExeName = "agy.exe", Run = "false", Url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/windows-x64/cli_windows_x64.exe", Version = "1.5.30" }
         };
 
         public static List<SilentAppEntry> GetDefaultSilentApps() => new List<SilentAppEntry>

@@ -34,6 +34,7 @@
     <Compile Include="..\OpenGFN\Persistence\ShortcutSync.cs" Link="Linked\ShortcutSync.cs" />
     <Compile Include="..\OpenGFN\Persistence\StartupRunner.cs" Link="Linked\StartupRunner.cs" />
     <Compile Include="..\OpenGFN\Persistence\GameSavesManager.cs" Link="Linked\GameSavesManager.cs" />
+    <Compile Include="..\OpenGFN\Persistence\GeminiPersistenceManager.cs" Link="Linked\GeminiPersistenceManager.cs" />
     <Compile Include="..\OpenGFN\Background\SessionGuard.cs" Link="Linked\SessionGuard.cs" />
     <Compile Include="..\OpenGFN\Background\JumpIntoAction.cs" Link="Linked\JumpIntoAction.cs" />
     <Compile Include="..\OpenGFN\Cloud\GoogleDriveAuth.cs" Link="Linked\GoogleDriveAuth.cs" />

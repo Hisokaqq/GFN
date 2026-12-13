@@ -504,13 +504,13 @@ namespace OpenGFN.Tests
         {
             string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
 
-            // 1. All 14 desktop apps
+            // 1. All 15 desktop apps (including portable Antigravity CLI)
             string appsPath = Path.Combine(repoRoot, "manifests", "apps.json");
             using (FileStream fs = File.OpenRead(appsPath))
             {
                 var apps = (List<AppEntry>)new DataContractJsonSerializer(typeof(List<AppEntry>)).ReadObject(fs);
-                Assert.Equal(14, apps.Count);
-                Assert.Equal(14, DefaultManifests.GetDefaultDesktopApps().Count);
+                Assert.Equal(15, apps.Count);
+                Assert.Equal(15, DefaultManifests.GetDefaultDesktopApps().Count);
                 Assert.Contains(apps, a => a.Name == "Waterfox");
                 Assert.Contains(apps, a => a.Name == "Steam 64-bit");
                 Assert.Contains(apps, a => a.Name == "7-Zip");
@@ -518,6 +518,7 @@ namespace OpenGFN.Tests
                 Assert.Contains(apps, a => a.Name == "NVIDIA Profile Inspector");
                 Assert.Contains(apps, a => a.Name == "FDM");
                 Assert.Contains(apps, a => a.Name == "Heroic Launcher");
+                Assert.Contains(apps, a => a.Name == "Antigravity CLI" && a.ExeName == "agy.exe");
             }
 
             // 2. Silent apps (Powershell, Open-Shell, SetUserFTA)
@@ -820,6 +821,57 @@ namespace OpenGFN.Tests
             {
                 if (Directory.Exists(tempDir))
                     Directory.Delete(tempDir, true);
+            }
+        }
+
+        [Fact]
+        public void GeminiPersistence_MigratesExistingGeminiData_InjectsApiKey_AndResolvesPortableCli()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_Gemini");
+            string fakeProfile = Path.Combine(_tempRoot, "FakeUserProfile");
+            string localGemini = Path.Combine(fakeProfile, ".gemini");
+            Directory.CreateDirectory(Path.Combine(localGemini, "antigravity", "brain", "conv-1"));
+            File.WriteAllText(
+                Path.Combine(localGemini, "antigravity", "brain", "conv-1", "notes.md"),
+                "# Persistent brain artifact");
+
+            Assert.Equal(Path.Combine(baseDir, "Gemini"), GeminiPersistenceManager.GetPersistedGeminiDir(baseDir));
+            Assert.Equal(localGemini, GeminiPersistenceManager.GetGeminiLinkPath(fakeProfile));
+
+            bool ok = GeminiPersistenceManager.SetupGeminiJunction(baseDir, fakeProfile);
+            Assert.True(ok);
+            Assert.Equal(
+                "# Persistent brain artifact",
+                File.ReadAllText(Path.Combine(baseDir, "Gemini", "antigravity", "brain", "conv-1", "notes.md")));
+
+            // Portable CLI lookup
+            string portableApps = Path.Combine(baseDir, "PortableApps");
+            Directory.CreateDirectory(portableApps);
+            string agyExe = Path.Combine(portableApps, "agy.exe");
+            File.WriteAllText(agyExe, "fake-agy-binary");
+            Assert.Equal(agyExe, GeminiPersistenceManager.FindAntigravityCliExe(baseDir));
+
+            // Settings persistence + process env injection for GEMINI_API_KEY
+            string prevKey = Environment.GetEnvironmentVariable(GeminiPersistenceManager.GeminiApiKeyEnvVar);
+            try
+            {
+                Settings.Load(baseDir);
+                Assert.Equal(string.Empty, Settings.Current.GeminiApiKey);
+
+                Settings.Current.GeminiApiKey = "AIzaTestKey12345";
+                Settings.Save();
+                Settings.Load(baseDir);
+                Assert.Equal("AIzaTestKey12345", Settings.Current.GeminiApiKey);
+
+                GeminiPersistenceManager.ApplyGeminiApiKey("  AIzaTestKey12345  ");
+                Assert.Equal("AIzaTestKey12345", Environment.GetEnvironmentVariable(GeminiPersistenceManager.GeminiApiKeyEnvVar));
+
+                GeminiPersistenceManager.ApplyGeminiApiKey(string.Empty);
+                Assert.Null(Environment.GetEnvironmentVariable(GeminiPersistenceManager.GeminiApiKeyEnvVar));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(GeminiPersistenceManager.GeminiApiKeyEnvVar, prevKey);
             }
         }
 

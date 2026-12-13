@@ -42,6 +42,7 @@ namespace OpenGFN.Installers
                 "Microsoft",
                 "dotnet");
             string powershellRoot = Path.Combine(baseDirectory, "SilentApps", "Powershell");
+            string portableAppsRoot = Path.Combine(baseDirectory, "PortableApps");
 
             Environment.SetEnvironmentVariable("DOTNET_ROOT", dotnetRoot);
             Environment.SetEnvironmentVariable("POWERSHELL_ROOT", powershellRoot);
@@ -49,6 +50,7 @@ namespace OpenGFN.Installers
             string currentPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
             currentPath = AddPathIfMissing(currentPath, dotnetRoot);
             currentPath = AddPathIfMissing(currentPath, powershellRoot);
+            currentPath = AddPathIfMissing(currentPath, portableAppsRoot);
             Environment.SetEnvironmentVariable("PATH", currentPath);
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -66,6 +68,7 @@ namespace OpenGFN.Installers
                         string userPath = envKey.GetValue("Path", string.Empty)?.ToString() ?? string.Empty;
                         userPath = AddPathIfMissing(userPath, dotnetRoot);
                         userPath = AddPathIfMissing(userPath, powershellRoot);
+                        userPath = AddPathIfMissing(userPath, portableAppsRoot);
                         envKey.SetValue("Path", userPath, RegistryValueKind.ExpandString);
                         envKey.Flush();
                     }

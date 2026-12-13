@@ -63,6 +63,9 @@ namespace OpenGFN.Desktop
         private Button _btnGDriveDisconnect;
         private Button _btnGDriveBackupNow;
         private Button _btnGDriveRestore;
+        private TextBox _txtGeminiApiKey;
+        private Label _lblGeminiStatus;
+        private Label _lblGeminiJunctionStatus;
         private readonly CancellationTokenSource _formCts = new CancellationTokenSource();
 
         public SettingsForm(string baseDirectory)
@@ -115,7 +118,8 @@ namespace OpenGFN.Desktop
                 BuildEnginePage(),
                 BuildWallpaperPage(),
                 BuildStartupAndAppsPage(),
-                BuildCloudBackupPage()
+                BuildCloudBackupPage(),
+                BuildAntigravityPage()
             };
 
             foreach (Panel p in _pages)
@@ -131,7 +135,8 @@ namespace OpenGFN.Desktop
                 "🎮  Engine && Gaming",
                 "🎨  Wallpaper Studio",
                 "🚀  Startup && Apps",
-                "☁  Cloud Backup"
+                "☁  Cloud Backup",
+                "✨  Antigravity && AI"
             };
             _navButtons = new Button[navLabels.Length];
             for (int i = 0; i < navLabels.Length; i++)
@@ -1048,7 +1053,13 @@ namespace OpenGFN.Desktop
                 {
                     RestoreRunResult res = await GoogleDriveBackupService.RestoreAsync(_baseDirectory, onlyMissingOrOlder, _formCts.Token);
                     if (res.RestoredFiles > 0)
+                    {
                         Settings.Load(_baseDirectory);
+                        if (_txtGeminiApiKey != null)
+                            _txtGeminiApiKey.Text = Settings.Current.GeminiApiKey ?? string.Empty;
+                        GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey);
+                        RefreshGeminiUiState();
+                    }
 
                     _lblGDriveActivity.Text = $"Restored {res.RestoredFiles} file(s) across {res.RestoredTargets} target(s) ({res.SkippedFiles} skipped).";
                     MessageBox.Show(
@@ -1149,6 +1160,163 @@ namespace OpenGFN.Desktop
             }
         }
 
+        private Panel BuildAntigravityPage()
+        {
+            var page = new Panel();
+
+            var lblSec1 = CreateSectionLabel("Antigravity / Gemini Credentials (GEMINI_API_KEY)", new Point(20, 14));
+
+            var lblKeyHint = new Label
+            {
+                Text = "Optional GEMINI_API_KEY (saved in settings.json on I:\\ && injected into HKCU\\Environment on boot):",
+                Location = new Point(22, 44),
+                Size = new Size(540, 20),
+                Font = new Font("Segoe UI", 8.8f),
+                ForeColor = TextMuted
+            };
+
+            _txtGeminiApiKey = CreateTextBox(Settings.Current.GeminiApiKey, new Point(22, 70), 354);
+            _txtGeminiApiKey.UseSystemPasswordChar = true;
+
+            var btnToggleShow = CreateCardButton("Show", new Point(384, 67), new Size(66, 28));
+            btnToggleShow.Click += (s, e) =>
+            {
+                _txtGeminiApiKey.UseSystemPasswordChar = !_txtGeminiApiKey.UseSystemPasswordChar;
+                btnToggleShow.Text = _txtGeminiApiKey.UseSystemPasswordChar ? "Show" : "Hide";
+            };
+
+            var btnApplyKey = CreatePrimaryButton("Apply Key", new Point(458, 67), new Size(98, 28));
+            btnApplyKey.Click += (s, e) =>
+            {
+                Settings.Current.GeminiApiKey = _txtGeminiApiKey.Text.Trim();
+                Settings.Save();
+                GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey);
+                RefreshGeminiUiState();
+                _lblGeminiStatus.Text = string.IsNullOrWhiteSpace(Settings.Current.GeminiApiKey)
+                    ? "Cleared GEMINI_API_KEY from settings.json && HKCU\\Environment."
+                    : "Saved && injected GEMINI_API_KEY into HKCU\\Environment (new shells see it immediately).";
+            };
+
+            _lblGeminiStatus = new Label
+            {
+                Location = new Point(22, 102),
+                Size = new Size(540, 20),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
+                ForeColor = Emerald
+            };
+
+            var lblAuthNote = new Label
+            {
+                Text = "Note: %APPDATA%\\Antigravity persists natively on GeForce NOW when closing via Start -> Shutdown Session.\n" +
+                       "However, DPAPI-encrypted OAuth tokens may still require re-login on a new VM unless you use GEMINI_API_KEY.",
+                Location = new Point(22, 128),
+                Size = new Size(536, 44),
+                Font = new Font("Segoe UI", 8.4f),
+                ForeColor = TextMuted
+            };
+
+            var lblSec2 = CreateSectionLabel("Persistent Conversations && Portable CLI (agy.exe)", new Point(20, 186));
+
+            _lblGeminiJunctionStatus = new Label
+            {
+                Location = new Point(22, 218),
+                Size = new Size(540, 56),
+                Font = new Font("Consolas", 8.6f),
+                ForeColor = Color.WhiteSmoke
+            };
+
+            var btnLaunchCli = CreatePrimaryButton("💻  Launch Antigravity CLI (agy)", new Point(22, 286), new Size(262, 40));
+            btnLaunchCli.Click += (s, e) => LaunchAntigravityCli();
+
+            var btnOpenGemini = CreateCardButton("📂  Open Gemini Folder", new Point(296, 286), new Size(260, 40));
+            btnOpenGemini.Click += (s, e) => OpenDirectoryInPortableExplorer(GeminiPersistenceManager.GetPersistedGeminiDir(_baseDirectory));
+
+            var btnRepairJunction = CreateCardButton("🔗  Setup / Verify .gemini Junction (%USERPROFILE%\\.gemini -> I:\\...\\Gemini)", new Point(22, 336), new Size(534, 36));
+            btnRepairJunction.Click += (s, e) =>
+            {
+                bool ok = GeminiPersistenceManager.SetupGeminiJunction(_baseDirectory);
+                RefreshGeminiUiState();
+                MessageBox.Show(
+                    ok
+                        ? $"Gemini junction is active:\n{GeminiPersistenceManager.GetGeminiLinkPath()} -> {GeminiPersistenceManager.GetPersistedGeminiDir(_baseDirectory)}"
+                        : "Could not verify the .gemini directory junction. Check the session log for details.",
+                    "GFN Unchained — Antigravity / Gemini",
+                    MessageBoxButtons.OK,
+                    ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            };
+
+            page.Controls.AddRange(new Control[]
+            {
+                lblSec1, lblKeyHint, _txtGeminiApiKey, btnToggleShow, btnApplyKey, _lblGeminiStatus, lblAuthNote,
+                lblSec2, _lblGeminiJunctionStatus, btnLaunchCli, btnOpenGemini, btnRepairJunction
+            });
+
+            RefreshGeminiUiState();
+            return page;
+        }
+
+        private void RefreshGeminiUiState()
+        {
+            if (_lblGeminiStatus == null || _lblGeminiJunctionStatus == null)
+                return;
+
+            bool hasKey = !string.IsNullOrWhiteSpace(Settings.Current.GeminiApiKey);
+            _lblGeminiStatus.Text = hasKey
+                ? "●  GEMINI_API_KEY configured (auto-injected into HKCU\\Environment on boot)"
+                : "○  No GEMINI_API_KEY set (optional — uses interactive browser OAuth if blank)";
+            _lblGeminiStatus.ForeColor = hasKey ? Emerald : TextMuted;
+
+            string linkPath = GeminiPersistenceManager.GetGeminiLinkPath() ?? "%USERPROFILE%\\.gemini";
+            string persistedDir = GeminiPersistenceManager.GetPersistedGeminiDir(_baseDirectory);
+            bool junctionActive = GeminiPersistenceManager.IsGeminiJunctionActive();
+            string cliExe = GeminiPersistenceManager.FindAntigravityCliExe(_baseDirectory);
+
+            string junctionLine = junctionActive
+                ? $"Junction : ACTIVE  ({linkPath} -> {persistedDir})"
+                : $"Junction : NOT LINKED  ({persistedDir})";
+            string cliLine = !string.IsNullOrEmpty(cliExe)
+                ? $"CLI      : INSTALLED  ({cliExe})"
+                : "CLI      : Not downloaded yet (installed automatically via PortableApps)";
+
+            _lblGeminiJunctionStatus.Text = junctionLine + "\n" + cliLine;
+        }
+
+        private void LaunchAntigravityCli()
+        {
+            try
+            {
+                Settings.Current.GeminiApiKey = _txtGeminiApiKey.Text.Trim();
+                Settings.Save();
+                GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey);
+
+                string agyPath = GeminiPersistenceManager.FindAntigravityCliExe(_baseDirectory);
+                if (string.IsNullOrEmpty(agyPath))
+                {
+                    MessageBox.Show(
+                        "Antigravity CLI (agy.exe) is not installed yet in PortableApps.\nRestart GFN Unchained or install it from Startup & Apps.",
+                        "GFN Unchained — Antigravity CLI",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+
+                string workDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (string.IsNullOrWhiteSpace(workDir) || !Directory.Exists(workDir))
+                    workDir = _baseDirectory;
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = agyPath,
+                    WorkingDirectory = workDir,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not launch Antigravity CLI: {ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         private void SaveSettings()
         {
             Settings.Current.Steam64Enabled = _chkSteam64.Checked;
@@ -1164,8 +1332,10 @@ namespace OpenGFN.Desktop
             Settings.Current.CustomWallpaperPath = _rbCustomWall.Checked ? _txtWallpaperPath.Text.Trim() : string.Empty;
 
             Settings.Current.RunStartupBatch = _chkStartupBatch.Checked;
+            Settings.Current.GeminiApiKey = _txtGeminiApiKey.Text.Trim();
             SaveCloudPreferencesOnly();
 
+            GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey);
             SteamManager.ApplySteamInputPreference(Settings.Current.SteamInputEnabled);
 
             try

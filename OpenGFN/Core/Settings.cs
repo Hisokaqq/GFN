@@ -86,6 +86,9 @@ namespace OpenGFN.Core
         [DataMember(Name = "googleDriveSnapshotsToKeep")]
         public int GoogleDriveSnapshotsToKeep { get; set; } = 5;
 
+        [DataMember(Name = "geminiApiKey")]
+        public string GeminiApiKey { get; set; } = string.Empty;
+
         [OnDeserializing]
         private void OnDeserializing(StreamingContext context)
         {
@@ -107,6 +110,7 @@ namespace OpenGFN.Core
             RegistryManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/registry.json";
             CustomWallpaperPath = string.Empty;
             JumpIntoActionTarget = string.Empty;
+            GeminiApiKey = string.Empty;
         }
 
         public static void Load(string baseDirectory)

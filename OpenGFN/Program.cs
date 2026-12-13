@@ -217,7 +217,13 @@ namespace OpenGFN
 
                 _ = Task.Run(() => NvidiaManager.ApplyMaxPerformanceProfile());
 
-                // 3. Configure Game Save directory junctions on I:\
+                // 3. Configure Game Save & Antigravity/Gemini directory junctions + GEMINI_API_KEY on I:\
+                BootProfiler.TimeStage("Antigravity / Gemini Persistence", () =>
+                {
+                    GeminiPersistenceManager.SetupGeminiJunction(baseDir);
+                    GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey);
+                });
+
                 Task gameSavesTask = BootProfiler.TimeStageAsync("Game Saves Junctions", () =>
                     GameSavesManager.SetupGameSavesAsync(
                         baseDir,
@@ -368,6 +374,7 @@ namespace OpenGFN
                 "RegistryBackups",
                 "CustomRegistry",
                 "Game Saves",
+                "Gemini",
                 "DesktopShortcuts",
                 "BackupShortcuts"
             };
