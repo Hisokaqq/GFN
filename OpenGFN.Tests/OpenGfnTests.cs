@@ -620,6 +620,45 @@ namespace OpenGFN.Tests
             }
         }
 
+        [Fact]
+        public void SteamDetach_DetachedEnvBlock_StripsSteamTrackingAndPreservesShaderCache()
+        {
+            var source = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["SystemRoot"] = @"C:\Windows",
+                ["SteamAppId"] = "123456",
+                ["SteamGameId"] = "123456",
+                ["SteamOverlayGameId"] = "123456",
+                ["VALVE_TEST"] = "1",
+                ["__GL_SHADER_DISK_CACHE_PATH"] = @"C:\NvCache",
+                ["DXVK_STATE_CACHE_PATH"] = @"C:\DxvkCache",
+                ["PATH"] = @"C:\Windows\System32;C:\Program Files (x86)\Steam;I:\Tools"
+            };
+
+            string block = SteamDetach.BuildDetachedEnvironmentBlock(source, preserveShaderCache: true);
+            Assert.EndsWith("\0\0", block);
+
+            string[] entries = block.Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("__GL_SHADER_DISK_CACHE_PATH=C:\\NvCache", entries);
+            Assert.Contains("DXVK_STATE_CACHE_PATH=C:\\DxvkCache", entries);
+            Assert.Contains("PATH=C:\\Windows\\System32;I:\\Tools", entries);
+            Assert.Contains("SystemRoot=C:\\Windows", entries);
+            Assert.DoesNotContain(entries, e => e.StartsWith("SteamAppId=", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(entries, e => e.StartsWith("SteamGameId=", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(entries, e => e.StartsWith("VALVE_TEST=", StringComparison.OrdinalIgnoreCase));
+        }
+
+        [Fact]
+        public void SteamDetach_DetachedCommandLine_PreservesUserArgsAndStripsPriorDetachFlags()
+        {
+            string cmd = SteamDetach.BuildDetachedCommandLine(
+                @"I:\Apps\GFN Unchained\GFNUnchained.exe",
+                "--detached",
+                new[] { "--detach-trampoline", "--apps-json", @"I:\My Apps\custom.json" });
+
+            Assert.Equal("\"I:\\Apps\\GFN Unchained\\GFNUnchained.exe\" --detached --apps-json \"I:\\My Apps\\custom.json\"", cmd);
+        }
+
         private static byte[] CreateZipWithFile(string entryName, string content)
         {
             using (var ms = new MemoryStream())

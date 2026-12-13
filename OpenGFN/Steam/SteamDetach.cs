@@ -94,7 +94,7 @@ namespace OpenGFN.Steam
             return string.Join(";", kept);
         }
 
-        public static bool IsSteamVariable(string name)
+        public static bool IsSteamTrackingVariable(string name)
         {
             if (string.IsNullOrEmpty(name))
                 return false;
@@ -104,13 +104,24 @@ namespace OpenGFN.Steam
                    upper.Contains("VALVE") ||
                    upper.Equals("LD_PRELOAD", StringComparison.Ordinal) ||
                    upper.StartsWith("PRESSURE_VESSEL", StringComparison.Ordinal) ||
-                   upper.StartsWith("FOSSILIZE_", StringComparison.Ordinal) ||
+                   upper.StartsWith("FPS_BROWSER_", StringComparison.Ordinal);
+        }
+
+        public static bool IsSteamVariable(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return false;
+
+            if (IsSteamTrackingVariable(name))
+                return true;
+
+            string upper = name.ToUpperInvariant();
+            return upper.StartsWith("FOSSILIZE_", StringComparison.Ordinal) ||
                    upper.StartsWith("MESA_", StringComparison.Ordinal) ||
                    upper.StartsWith("AMD_VK_", StringComparison.Ordinal) ||
                    upper.StartsWith("__GL_SHADER_", StringComparison.Ordinal) ||
                    upper.StartsWith("DXVK_STATE_CACHE", StringComparison.Ordinal) ||
-                   upper.StartsWith("SDL_GAMECONTROLLER_", StringComparison.Ordinal) ||
-                   upper.StartsWith("FPS_BROWSER_", StringComparison.Ordinal);
+                   upper.StartsWith("SDL_GAMECONTROLLER_", StringComparison.Ordinal);
         }
 
         public static bool ValuePointsAtSteam(string value)
@@ -175,6 +186,231 @@ namespace OpenGFN.Steam
         {
             ApplyCleanEnvironment(psi);
             return Process.Start(psi);
+        }
+
+        /// <summary>
+        /// Returns true when the current process was launched under Steam (either GameOverlayRenderer
+        /// is loaded or SteamAppId/SteamGameId tracking variables are present).
+        /// </summary>
+        public static bool IsRunningUnderSteam()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return false;
+
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SteamAppId")) ||
+                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SteamGameId")) ||
+                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SteamOverlayGameId")) ||
+                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SteamClientLaunch")))
+            {
+                return true;
+            }
+
+            try
+            {
+                return FindOverlayModules().Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Builds a Windows CREATE_UNICODE_ENVIRONMENT double-null-terminated environment block
+        /// with Steam app-tracking variables removed so the detached process is not linked to Steam.
+        /// Preserves GPU shader-cache variables when preserveShaderCache is true.
+        /// </summary>
+        public static string BuildDetachedEnvironmentBlock(
+            IDictionary<string, string> sourceEnv,
+            bool preserveShaderCache = true)
+        {
+            var filtered = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            if (sourceEnv != null)
+            {
+                foreach (KeyValuePair<string, string> kv in sourceEnv)
+                {
+                    if (string.IsNullOrEmpty(kv.Key))
+                        continue;
+
+                    if (kv.Key.Equals("PATH", StringComparison.OrdinalIgnoreCase))
+                    {
+                        filtered[kv.Key] = CleanPathValue(kv.Value ?? string.Empty);
+                        continue;
+                    }
+
+                    bool isBlockedKey = preserveShaderCache
+                        ? IsSteamTrackingVariable(kv.Key)
+                        : IsSteamVariable(kv.Key);
+                    if (isBlockedKey || ValuePointsAtSteam(kv.Value ?? string.Empty))
+                        continue;
+
+                    filtered[kv.Key] = kv.Value ?? string.Empty;
+                }
+            }
+
+            var sb = new StringBuilder();
+            foreach (KeyValuePair<string, string> kv in filtered)
+            {
+                sb.Append(kv.Key).Append('=').Append(kv.Value).Append('\0');
+            }
+            if (sb.Length == 0)
+                sb.Append('\0');
+            sb.Append('\0');
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Builds a quoted Win32 command line for re-launching GFNUnchained.exe in a detached mode
+        /// while preserving any user CLI arguments (stripping prior detach flags).
+        /// </summary>
+        public static string BuildDetachedCommandLine(string exePath, string modeFlag, IEnumerable<string> originalArgs)
+        {
+            var parts = new List<string> { QuoteWin32Arg(exePath) };
+            if (!string.IsNullOrWhiteSpace(modeFlag))
+                parts.Add(modeFlag);
+
+            if (originalArgs != null)
+            {
+                foreach (string arg in originalArgs)
+                {
+                    if (string.Equals(arg, "--detached", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(arg, "--detach-trampoline", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    parts.Add(QuoteWin32Arg(arg));
+                }
+            }
+
+            return string.Join(" ", parts);
+        }
+
+        private static string QuoteWin32Arg(string arg)
+        {
+            if (string.IsNullOrEmpty(arg))
+                return "\"\"";
+
+            bool needsQuotes = false;
+            foreach (char c in arg)
+            {
+                if (char.IsWhiteSpace(c) || c == '"')
+                {
+                    needsQuotes = true;
+                    break;
+                }
+            }
+
+            if (!needsQuotes)
+                return arg;
+
+            var sb = new StringBuilder();
+            sb.Append('"');
+            int backslashes = 0;
+            foreach (char c in arg)
+            {
+                if (c == '\\')
+                {
+                    backslashes++;
+                }
+                else if (c == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(c);
+                }
+            }
+            if (backslashes > 0)
+                sb.Append('\\', backslashes * 2);
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Spawns a detached instance of GFNUnchained.exe with zero inherited handles, a clean
+        /// Steam-free environment block, and CREATE_BREAKAWAY_FROM_JOB (with automatic fallback if
+        /// the parent job forbids breakaway). Caller must call DisarmOverlay() first so Steam's
+        /// CreateProcess hooks do not inject GameOverlayRenderer64.dll into the child.
+        /// </summary>
+        public static bool LaunchDetachedSelf(
+            string exePath,
+            string modeFlag,
+            IEnumerable<string> originalArgs,
+            string workingDirectory,
+            bool createNewConsole)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || string.IsNullOrWhiteSpace(exePath))
+                return false;
+
+            var currentEnv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                string k = entry.Key as string;
+                if (!string.IsNullOrEmpty(k))
+                    currentEnv[k] = entry.Value as string ?? string.Empty;
+            }
+
+            string envBlock = BuildDetachedEnvironmentBlock(currentEnv, preserveShaderCache: true);
+            byte[] envBytes = Encoding.Unicode.GetBytes(envBlock);
+            IntPtr envPtr = Marshal.AllocHGlobal(envBytes.Length);
+            try
+            {
+                Marshal.Copy(envBytes, 0, envPtr, envBytes.Length);
+
+                string cmdLine = BuildDetachedCommandLine(exePath, modeFlag, originalArgs);
+                uint baseFlags = CREATE_UNICODE_ENVIRONMENT | (createNewConsole ? CREATE_NEW_CONSOLE : CREATE_NO_WINDOW);
+
+                if (TryCreateDetachedProcess(exePath, cmdLine, workingDirectory, envPtr, baseFlags | CREATE_BREAKAWAY_FROM_JOB))
+                    return true;
+
+                // Retry without CREATE_BREAKAWAY_FROM_JOB if a parent Job Object forbids breakaway.
+                return TryCreateDetachedProcess(exePath, cmdLine, workingDirectory, envPtr, baseFlags);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(envPtr);
+            }
+        }
+
+        private static bool TryCreateDetachedProcess(
+            string exePath,
+            string commandLine,
+            string workingDirectory,
+            IntPtr envPtr,
+            uint creationFlags)
+        {
+            var si = new StartupInfo { cb = Marshal.SizeOf(typeof(StartupInfo)) };
+            var cmdBuffer = new StringBuilder(commandLine);
+
+            bool ok = CreateProcessW(
+                exePath,
+                cmdBuffer,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                bInheritHandles: false,
+                creationFlags,
+                envPtr,
+                string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
+                ref si,
+                out ProcessInformation pi);
+
+            if (!ok)
+                return false;
+
+            if (pi.hThread != IntPtr.Zero)
+                CloseHandle(pi.hThread);
+            if (pi.hProcess != IntPtr.Zero)
+                CloseHandle(pi.hProcess);
+            return true;
         }
 
         public static int HookLength(byte[] mem)
@@ -782,6 +1018,56 @@ namespace OpenGFN.Steam
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool Thread32Next(IntPtr hSnapshot, ref ThreadEntry lpte);
+
+        private const uint CREATE_NEW_CONSOLE = 0x00000010;
+        private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+        private const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+        private const uint CREATE_NO_WINDOW = 0x08000000;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct StartupInfo
+        {
+            public int cb;
+            public string lpReserved;
+            public string lpDesktop;
+            public string lpTitle;
+            public int dwX;
+            public int dwY;
+            public int dwXSize;
+            public int dwYSize;
+            public int dwXCountChars;
+            public int dwYCountChars;
+            public int dwFillAttribute;
+            public int dwFlags;
+            public short wShowWindow;
+            public short cbReserved2;
+            public IntPtr lpReserved2;
+            public IntPtr hStdInput;
+            public IntPtr hStdOutput;
+            public IntPtr hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessInformation
+        {
+            public IntPtr hProcess;
+            public IntPtr hThread;
+            public uint dwProcessId;
+            public uint dwThreadId;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateProcessW(
+            string lpApplicationName,
+            StringBuilder lpCommandLine,
+            IntPtr lpProcessAttributes,
+            IntPtr lpThreadAttributes,
+            bool bInheritHandles,
+            uint dwCreationFlags,
+            IntPtr lpEnvironment,
+            string lpCurrentDirectory,
+            ref StartupInfo lpStartupInfo,
+            out ProcessInformation lpProcessInformation);
 
         [DllImport("psapi.dll", SetLastError = true)]
         private static extern bool GetModuleInformation(IntPtr hProcess, IntPtr hModule, out ModuleInfo lpmodinfo, uint cb);

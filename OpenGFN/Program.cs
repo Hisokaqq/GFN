@@ -49,6 +49,8 @@ namespace OpenGFN
             string customAppsJsonPath = null;
             bool openSettingsOnly = false;
             bool shutdownSession = false;
+            bool detachTrampoline = false;
+            bool isDetached = false;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -64,6 +66,21 @@ namespace OpenGFN
                 {
                     shutdownSession = true;
                 }
+                else if (args[i] == "--detach-trampoline")
+                {
+                    detachTrampoline = true;
+                }
+                else if (args[i] == "--detached")
+                {
+                    isDetached = true;
+                }
+            }
+
+            string selfExe = Assembly.GetExecutingAssembly().Location;
+            if (detachTrampoline)
+            {
+                if (SteamDetach.LaunchDetachedSelf(selfExe, "--detached", args, Path.GetDirectoryName(selfExe), createNewConsole: true))
+                    return;
             }
 
             string baseDir = ResolveAndMigrateWorkspace();
@@ -100,6 +117,19 @@ namespace OpenGFN
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new SettingsForm(baseDir));
                 return;
+            }
+
+            // Detach completely from Steam's process tree, job object, and GameOverlayRenderer64.dll
+            // so Steam automatically marks cr4ckr as closed instead of "Running" forever.
+            if (!isDetached && !detachTrampoline && SteamDetach.IsRunningUnderSteam())
+            {
+                SteamDetach.DisarmOverlay();
+                if (SteamDetach.LaunchDetachedSelf(selfExe, "--detach-trampoline", args, Path.GetDirectoryName(selfExe), createNewConsole: false))
+                {
+                    Logger.Info("Detached from Steam (cr4ckr will close automatically in Steam).");
+                    return;
+                }
+                Logger.Warn("Steam self-detach failed; continuing boot in current process.");
             }
 
             PrintBanner(version, baseDir);
