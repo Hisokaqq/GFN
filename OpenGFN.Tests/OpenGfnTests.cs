@@ -47,6 +47,26 @@ namespace OpenGFN.Tests
         }
 
         [Fact]
+        public void SteamDetach_DetectsHookLengthsAndPeFileRanges()
+        {
+            Assert.Equal(5, SteamDetach.HookLength(new byte[] { 0xE9, 1, 2, 3, 4, 0 }));
+            Assert.Equal(6, SteamDetach.HookLength(new byte[] { 0xFF, 0x25, 1, 2, 3, 4 }));
+            Assert.Equal(12, SteamDetach.HookLength(new byte[] { 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0 }));
+            Assert.Equal(14, SteamDetach.HookLength(new byte[] { 0xFF, 0x25, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8 }));
+
+            // ReadPeFileRangeByRva against compiled OpenGFN.exe on disk
+            string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            string exePath = Path.Combine(repoRoot, "dist", "OpenGFN.exe");
+            if (File.Exists(exePath))
+            {
+                byte[] peBytes = File.ReadAllBytes(exePath);
+                byte[] slice = SteamDetach.ReadPeFileRangeByRva(peBytes, 0x2000, 16);
+                Assert.NotNull(slice);
+                Assert.Equal(16, slice.Length);
+            }
+        }
+
+        [Fact]
         public void SteamDetach_DetectsSteamVariablesAndPaths()
         {
             Assert.True(SteamDetach.IsSteamVariable("SteamAppId"));

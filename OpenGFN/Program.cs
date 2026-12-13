@@ -23,6 +23,26 @@ namespace OpenGFN
         [STAThread]
         static async Task Main(string[] args)
         {
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
+            {
+                string msg = e.ExceptionObject?.ToString() ?? "Unknown fatal exception";
+                Logger.Error("FATAL UNHANDLED EXCEPTION: " + msg);
+            };
+
+            try
+            {
+                await RunMainAsync(args);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Unhandled startup exception: " + ex);
+                Console.WriteLine("Press any key to exit...");
+                try { Console.ReadKey(true); } catch { }
+            }
+        }
+
+        private static async Task RunMainAsync(string[] args)
+        {
             string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
             Console.Title = $"OpenGFN v{version}";
 

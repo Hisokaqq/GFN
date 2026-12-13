@@ -28,8 +28,12 @@ jobs:
           (Get-Content OpenGFN/Core/Settings.cs) -replace 'your-org/OpenGFN', $repo | Set-Content OpenGFN/Core/Settings.cs
           (Get-Content OpenGFN.Updater/Program.cs) -replace 'your-org/OpenGFN', $repo | Set-Content OpenGFN.Updater/Program.cs
 
-      - name: Build Release (x64)
-        run: .\publish.bat
+      - name: Stamp build version and build Release (x64)
+        shell: pwsh
+        run: |
+          $ver = "1.0.$env:GITHUB_RUN_NUMBER"
+          (Get-Content OpenGFN/OpenGFN.csproj) -replace '<Version>[^<]+</Version>', "<Version>$ver</Version>" | Set-Content OpenGFN/OpenGFN.csproj
+          .\publish.bat
 
       - name: Publish rolling 'latest' GitHub Release
         shell: pwsh
