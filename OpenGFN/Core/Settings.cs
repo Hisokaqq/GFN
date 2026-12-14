@@ -23,7 +23,7 @@ namespace OpenGFN.Core
         };
 
         [DataMember(Name = "settingsSchemaVersion")]
-        public int SettingsSchemaVersion { get; set; } = 8;
+        public int SettingsSchemaVersion { get; set; } = 9;
 
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
@@ -267,7 +267,7 @@ namespace OpenGFN.Core
 
             if (loaded.SettingsSchemaVersion < 8)
             {
-                // Migrate legacy Qwen3-Coder and Qwen3.5-35B-A3B MoE defaults to dense Huihui-Qwen3.5-27B-abliterated Q8_0
+                // Migrate legacy Qwen3-Coder and Qwen3.5-35B-A3B MoE defaults to current Fast profile
                 if (string.IsNullOrWhiteSpace(loaded.LocalAiModelPath) &&
                     (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl) || LocalAiManager.IsLegacyDefaultModelUrl(loaded.LocalAiModelUrl)))
                 {
@@ -280,6 +280,45 @@ namespace OpenGFN.Core
                     loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
                 }
                 loaded.SettingsSchemaVersion = 8;
+                changed = true;
+            }
+
+            if (loaded.SettingsSchemaVersion < 9)
+            {
+                // Upgrade llama.cpp CUDA engine b13171 -> b13269 (native qwen4exp + PLE/engram + MTP support)
+                if (string.IsNullOrWhiteSpace(loaded.LocalAiLlamaCppUrl) ||
+                    LocalAiManager.IsLegacyLlamaCppUrl(loaded.LocalAiLlamaCppUrl))
+                {
+                    loaded.LocalAiLlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl;
+                }
+
+                if (loaded.LocalAiCudaRuntimeUrl == null ||
+                    LocalAiManager.IsLegacyCudaRuntimeUrl(loaded.LocalAiCudaRuntimeUrl))
+                {
+                    loaded.LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
+                }
+
+                // Upgrade Qwen3.5 presets to Qwen4-35B-A3B (Fast) & Huihui-Qwen3.8-Flash-Next 125B (Heavy)
+                if (string.IsNullOrWhiteSpace(loaded.LocalAiModelPath))
+                {
+                    if (LocalAiManager.IsLegacyHeavyModelUrl(loaded.LocalAiModelUrl) ||
+                        string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyHeavyProfileId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaded.LocalAiModelProfile = LocalAiManager.HeavyModelProfileId;
+                        loaded.LocalAiModelUrl = LocalAiManager.HeavyModelUrl;
+                        loaded.LocalAiMmprojUrl = LocalAiManager.HeavyMmprojUrl;
+                    }
+                    else if (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl) ||
+                             LocalAiManager.IsLegacyDefaultModelUrl(loaded.LocalAiModelUrl) ||
+                             string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyFastProfileId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaded.LocalAiModelProfile = LocalAiManager.FastModelProfileId;
+                        loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
+                        loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
+                    }
+                }
+
+                loaded.SettingsSchemaVersion = 9;
                 changed = true;
             }
 
@@ -359,7 +398,8 @@ namespace OpenGFN.Core
 
             if (loaded.LocalAiSystemPrompt == null ||
                 string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousDefaultSystemPrompt, StringComparison.Ordinal) ||
-                string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousV2SystemPrompt, StringComparison.Ordinal))
+                string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousV2SystemPrompt, StringComparison.Ordinal) ||
+                string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousV3SystemPrompt, StringComparison.Ordinal))
             { loaded.LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt; changed = true; }
 
             if (changed)
