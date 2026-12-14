@@ -1902,8 +1902,11 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
                 enableHybridFit: true,
                 offloadPleToCpu: true,
                 enableEmbeddedMtp: false);
-            Assert.Contains("--fit on --fit-target 1024", heavyArgs);
-            Assert.Contains("--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU", heavyArgs);
+            Assert.Contains("--fit on --fit-target 2048", heavyArgs);
+            Assert.Contains("--load-mode mmap --lazy-mode on", heavyArgs);
+            Assert.Contains("--no-warmup", heavyArgs);
+            Assert.DoesNotContain("-ngl ", heavyArgs);
+            Assert.DoesNotContain("-ot ", heavyArgs);
             Assert.DoesNotContain("--spec-type draft-mtp", heavyArgs);
             Assert.Contains("--alias \"Qwen3.8-Flash-Next\"", heavyArgs);
             Assert.Contains("--mmproj", heavyArgs);

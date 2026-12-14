@@ -398,6 +398,7 @@ namespace OpenGFN.Core
 
             if (loaded.LocalAiSystemPrompt == null ||
                 string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousDefaultSystemPrompt, StringComparison.Ordinal) ||
+                string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousV1BSystemPrompt, StringComparison.Ordinal) ||
                 string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousV2SystemPrompt, StringComparison.Ordinal) ||
                 string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousV3SystemPrompt, StringComparison.Ordinal))
             { loaded.LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt; changed = true; }
