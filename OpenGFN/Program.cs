@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using OpenGFN.AI;
 using OpenGFN.Background;
 using OpenGFN.Cloud;
 using OpenGFN.Core;
@@ -49,6 +50,7 @@ namespace OpenGFN
 
             string customAppsJsonPath = null;
             bool openSettingsOnly = false;
+            bool openLocalAiChat = false;
             bool shutdownSession = false;
             bool detachTrampoline = false;
             bool isDetached = false;
@@ -62,6 +64,10 @@ namespace OpenGFN
                 else if (args[i] == "--settings" || args[i] == "--hub")
                 {
                     openSettingsOnly = true;
+                }
+                else if (args[i] == "--local-ai-chat")
+                {
+                    openLocalAiChat = true;
                 }
                 else if (args[i] == "--shutdown")
                 {
@@ -87,6 +93,7 @@ namespace OpenGFN
             string baseDir = ResolveAndMigrateWorkspace();
             Logger.Initialize(baseDir);
             Settings.Load(baseDir);
+            ConfigureNetworking();
 
             if (shutdownSession)
             {
@@ -96,6 +103,17 @@ namespace OpenGFN
                 NativeMethods.FreeConsole();
 
                 await SessionShutdown.ExecuteAsync(baseDir, Settings.Current.RegistryManifestUrl);
+                return;
+            }
+
+            if (openLocalAiChat)
+            {
+                IntPtr chatConsole = NativeMethods.GetConsoleWindow();
+                if (chatConsole != IntPtr.Zero)
+                    NativeMethods.ShowWindow(chatConsole, NativeMethods.SW_HIDE);
+                NativeMethods.FreeConsole();
+
+                await LocalAiManager.LaunchChatFromShortcutAsync(baseDir);
                 return;
             }
 
@@ -284,9 +302,21 @@ namespace OpenGFN
                     await DesktopManager.ApplyWallpaperAsync(baseDir, cts.Token);
                 });
 
-                // 8. Run user StartupBatch.bat and Jump Into Action target
+                // 8. Run user StartupBatch.bat, optional Local AI auto-start, and Jump Into Action target
                 await BootProfiler.TimeStageAsync("Startup Batch & Auto-Launch", async () =>
                 {
+                    if (LocalAiManager.ShouldAutoStartOnBoot(baseDir, Settings.Current))
+                    {
+                        try
+                        {
+                            LocalAiManager.StartServer(baseDir, Settings.Current);
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Warn($"Local AI auto-start skipped: {ex.Message}");
+                        }
+                    }
+
                     StartupRunner.RunIfEnabled(baseDir);
                     await JumpIntoAction.RunIfConfiguredAsync();
                 });
@@ -380,6 +410,7 @@ namespace OpenGFN
                 "CustomRegistry",
                 "Game Saves",
                 "Gemini",
+                "LocalAI",
                 "DesktopShortcuts",
                 "BackupShortcuts"
             };

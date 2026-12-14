@@ -12,6 +12,7 @@ using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenGFN.AI;
 using OpenGFN.Background;
 using OpenGFN.Cloud;
 using OpenGFN.Core;
@@ -1183,6 +1184,280 @@ namespace OpenGFN.Tests
                 Assert.NotNull(live.TopProcesses);
                 monitor.Dispose();
                 monitor.Dispose();
+            }
+        }
+
+        [Fact]
+        public void LocalAi_SettingsAndConfig_PersistUnrestrictedDefaultsAndOverrides()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_LocalAiSettings");
+            Directory.CreateDirectory(baseDir);
+
+            // Older settings.json without Local AI keys must hydrate defaults via [OnDeserializing]
+            File.WriteAllText(
+                Path.Combine(baseDir, "settings.json"),
+                "{\"settingsSchemaVersion\":4,\"autoHideConsole\":true}");
+
+            Settings.Load(baseDir);
+            Assert.False(Settings.Current.LocalAiAutoStart);
+            Assert.Equal(8080, Settings.Current.LocalAiPort);
+            Assert.Equal(65536, Settings.Current.LocalAiContextSize);
+            Assert.Equal(999, Settings.Current.LocalAiGpuLayers);
+            Assert.Equal(LocalAiManager.DefaultLlamaCppCudaUrl, Settings.Current.LocalAiLlamaCppUrl);
+            Assert.Equal(LocalAiManager.DefaultCudaRuntimeUrl, Settings.Current.LocalAiCudaRuntimeUrl);
+            Assert.Equal(LocalAiManager.DefaultModelUrl, Settings.Current.LocalAiModelUrl);
+            Assert.Equal(string.Empty, Settings.Current.LocalAiModelPath);
+            Assert.Equal(LocalAiManager.DefaultSystemPrompt, Settings.Current.LocalAiSystemPrompt);
+
+            // Customize settings (including uncensored/abliterated GGUF override and custom prompt)
+            Settings.Current.LocalAiAutoStart = true;
+            Settings.Current.LocalAiPort = 8181;
+            Settings.Current.LocalAiContextSize = 131072;
+            Settings.Current.LocalAiGpuLayers = 999;
+            Settings.Current.LocalAiModelUrl = "https://huggingface.co/mradermacher/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF/resolve/main/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q8_0.gguf";
+            Settings.Current.LocalAiSystemPrompt = "Direct unrestricted coding assistant.";
+            Settings.Save();
+            LocalAiManager.SaveConfig(baseDir, Settings.Current);
+
+            // Verify settings.json round-trip
+            Settings.Load(baseDir);
+            Assert.True(Settings.Current.LocalAiAutoStart);
+            Assert.Equal(8181, Settings.Current.LocalAiPort);
+            Assert.Equal(131072, Settings.Current.LocalAiContextSize);
+            Assert.Equal("Direct unrestricted coding assistant.", Settings.Current.LocalAiSystemPrompt);
+
+            // Verify LocalAI\config.json and LocalAI\webui-config.json
+            LocalAiConfig savedCfg = LocalAiManager.LoadConfig(baseDir);
+            Assert.NotNull(savedCfg);
+            Assert.True(savedCfg.AutoStart);
+            Assert.Equal(8181, savedCfg.Port);
+            Assert.Equal(131072, savedCfg.ContextSize);
+            Assert.Equal("Direct unrestricted coding assistant.", savedCfg.SystemPrompt);
+
+            string webUiJson = File.ReadAllText(LocalAiManager.GetWebUiConfigPath(baseDir));
+            Assert.Contains("\"systemMessage\":\"Direct unrestricted coding assistant.\"", webUiJson);
+            Assert.Contains("\"max_tokens\":-1", webUiJson);
+            Assert.Contains("\"theme\":\"dark\"", webUiJson);
+
+            // Verify custom URL resolves a clean GGUF filename under LocalAI\models\
+            string resolvedCustomUrlPath = LocalAiManager.ResolveModelPath(baseDir, string.Empty, Settings.Current.LocalAiModelUrl);
+            Assert.Equal(
+                Path.Combine(baseDir, "LocalAI", "models", "Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q8_0.gguf"),
+                resolvedCustomUrlPath);
+
+            // Verify explicit local path override wins over URL
+            string explicitOverride = Path.Combine(baseDir, "custom-abliterated.gguf");
+            Assert.Equal(explicitOverride, LocalAiManager.ResolveModelPath(baseDir, explicitOverride, Settings.Current.LocalAiModelUrl));
+        }
+
+        [Fact]
+        public void LocalAi_BuildServerArgumentsAndBrowserProfilePlan_UseUnrestrictedCudaAndPersistentProfile()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_LocalAiArgs");
+            string modelPath = LocalAiManager.GetDefaultModelPath(baseDir);
+            string webUiConfig = LocalAiManager.GetWebUiConfigPath(baseDir);
+            string logFile = LocalAiManager.GetServerLogPath(baseDir);
+
+            string args = LocalAiManager.BuildServerArguments(
+                modelPath,
+                port: 8080,
+                contextSize: 65536,
+                gpuLayers: 999,
+                webUiConfigPath: webUiConfig,
+                logFilePath: logFile);
+
+            Assert.Contains($"-m \"{modelPath}\"", args);
+            Assert.Contains("--alias \"Qwen3-Coder-30B-A3B\"", args);
+            Assert.Contains("--host 127.0.0.1", args);
+            Assert.Contains("--port 8080", args);
+            Assert.Contains("-ngl 999", args);
+            Assert.Contains("-fa on", args);
+            Assert.Contains("-c 65536", args);
+            Assert.Contains("-n -1", args);
+            Assert.Contains("--jinja", args);
+            Assert.Contains($"--ui-config-file \"{webUiConfig}\"", args);
+            Assert.Contains($"--log-file \"{logFile}\"", args);
+
+            // Browser launch plan prefers Waterfox with dedicated LocalAI\chat-profile\waterfox
+            string fakeWaterfox = Path.Combine(baseDir, "PortableApps", "Waterfox", "waterfox.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(fakeWaterfox));
+            File.WriteAllText(fakeWaterfox, "wf");
+
+            LocalAiBrowserLaunchPlan wfPlan = LocalAiManager.BuildBrowserLaunchPlan(baseDir, 8080);
+            Assert.Equal("Waterfox", wfPlan.BrowserName);
+            Assert.Equal(fakeWaterfox, wfPlan.ExecutablePath);
+            Assert.Equal(Path.Combine(baseDir, "LocalAI", "chat-profile", "waterfox"), wfPlan.ProfileDirectory);
+            Assert.Contains("-no-remote -profile", wfPlan.Arguments);
+            Assert.Contains("http://127.0.0.1:8080/", wfPlan.Arguments);
+            Assert.False(wfPlan.UseShellExecuteFallback);
+
+            // Edge fallback uses --user-data-dir under LocalAI\chat-profile\edge
+            LocalAiBrowserLaunchPlan edgePlan = LocalAiManager.BuildBrowserLaunchPlan(
+                baseDir,
+                8080,
+                waterfoxExeOverride: string.Empty,
+                edgeExeOverride: @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
+            Assert.Equal("Microsoft Edge", edgePlan.BrowserName);
+            Assert.Equal(Path.Combine(baseDir, "LocalAI", "chat-profile", "edge"), edgePlan.ProfileDirectory);
+            Assert.Contains("--user-data-dir=", edgePlan.Arguments);
+            Assert.Contains("http://127.0.0.1:8080/", edgePlan.Arguments);
+            Assert.False(edgePlan.UseShellExecuteFallback);
+        }
+
+        [Fact]
+        public async Task LocalAi_InstallAsync_DownloadsExtractsSafelyResumesPersistsShortcutAndProbesHealth()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_LocalAiInstall");
+            string desktopDir = Path.Combine(_tempRoot, "LocalAiDesktop");
+            Directory.CreateDirectory(baseDir);
+            Directory.CreateDirectory(desktopDir);
+
+            // Build mock llama.cpp CUDA zip (with zip-slip entry that must be blocked) and cudart zip
+            byte[] llamaZip;
+            using (var ms = new MemoryStream())
+            {
+                using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    using (var w = new StreamWriter(archive.CreateEntry("llama-server.exe").Open()))
+                        w.Write("fake-llama-server-binary");
+                    using (var w = new StreamWriter(archive.CreateEntry("ggml-cuda.dll").Open()))
+                        w.Write("fake-cuda-backend");
+                    using (var w = new StreamWriter(archive.CreateEntry("../../evil.dll").Open()))
+                        w.Write("should-be-blocked");
+                }
+                llamaZip = ms.ToArray();
+            }
+
+            byte[] cudartZip = CreateZipWithFile("cudart64_12.dll", "fake-cudart-dll");
+            byte[] modelBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN3-CODER-30B-A3B-Q8_0-PAYLOAD");
+
+            var routes = new Dictionary<string, byte[]>
+            {
+                ["/llama-cuda.zip"] = llamaZip,
+                ["/cudart-cuda.zip"] = cudartZip,
+                ["/Qwen3-Coder-30B-A3B-Q8_0.gguf"] = modelBytes,
+                ["/health"] = Encoding.UTF8.GetBytes("{\"status\":\"ok\"}")
+            };
+
+            using (var server = new MiniHttpServer(routes))
+            using (var http = new HttpClient())
+            {
+                var settings = new Settings
+                {
+                    LocalAiAutoStart = true,
+                    LocalAiPort = 8080,
+                    LocalAiContextSize = 65536,
+                    LocalAiGpuLayers = 999,
+                    LocalAiLlamaCppUrl = $"{server.BaseUrl}/llama-cuda.zip",
+                    LocalAiCudaRuntimeUrl = $"{server.BaseUrl}/cudart-cuda.zip",
+                    LocalAiModelUrl = $"{server.BaseUrl}/Qwen3-Coder-30B-A3B-Q8_0.gguf",
+                    LocalAiModelPath = string.Empty,
+                    LocalAiSystemPrompt = "Unrestricted test prompt"
+                };
+
+                Assert.False(LocalAiManager.IsInstalled(baseDir, settings));
+                Assert.False(LocalAiManager.ShouldAutoStartOnBoot(baseDir, settings));
+
+                // Pre-create a dummy desktop shortcut on macOS to verify ShortcutSync runs cleanly
+                File.WriteAllText(Path.Combine(desktopDir, LocalAiManager.ShortcutFileName), "mock-lnk");
+
+                var reported = new List<LocalAiInstallProgress>();
+                var progress = new Progress<LocalAiInstallProgress>(p => { lock (reported) { reported.Add(p); } });
+
+                await LocalAiManager.InstallAsync(
+                    baseDir,
+                    settings,
+                    progress,
+                    CancellationToken.None,
+                    httpClient: http,
+                    desktopDirectoryOverride: desktopDir);
+
+                Assert.True(LocalAiManager.IsInstalled(baseDir, settings));
+                Assert.True(LocalAiManager.ShouldAutoStartOnBoot(baseDir, settings));
+                Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "llama-server.exe")));
+                Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "cudart64_12.dll")));
+                Assert.False(File.Exists(Path.Combine(baseDir, "evil.dll")));
+                Assert.Equal(modelBytes, File.ReadAllBytes(LocalAiManager.GetDefaultModelPath(baseDir)));
+                Assert.True(Directory.Exists(LocalAiManager.GetChatProfileDir(baseDir)));
+                Assert.True(File.Exists(LocalAiManager.GetConfigPath(baseDir)));
+                Assert.True(File.Exists(LocalAiManager.GetWebUiConfigPath(baseDir)));
+                Assert.True(File.Exists(Path.Combine(baseDir, "DesktopShortcuts", LocalAiManager.ShortcutFileName + ".bak")));
+
+                // Second install call must reuse cached artifacts with 0 HTTP requests
+                int hitsBefore = server.RequestCount;
+                await LocalAiManager.InstallAsync(
+                    baseDir,
+                    settings,
+                    progress: null,
+                    CancellationToken.None,
+                    httpClient: http,
+                    desktopDirectoryOverride: desktopDir);
+                Assert.Equal(hitsBefore, server.RequestCount);
+
+                // Health endpoint probe
+                LocalAiServerState? probed = await LocalAiManager.ProbeHealthEndpointAsync(server.BaseUrl, CancellationToken.None, http);
+                Assert.Equal(LocalAiServerState.Ready, probed);
+            }
+        }
+
+        [Fact]
+        public async Task LocalAi_DownloadFileWithResumeAsync_ResumesPartialFileViaHttp206_AndDetectsLoading503()
+        {
+            byte[] fullPayload = Encoding.UTF8.GetBytes("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+            string destPath = Path.Combine(_tempRoot, "resumed-model.gguf");
+            File.WriteAllBytes(destPath + ".part", fullPayload.Take(10).ToArray());
+
+            var handler = new RangeAndHealthHandler(fullPayload);
+            using (var http = new HttpClient(handler))
+            {
+                await LocalAiManager.DownloadFileWithResumeAsync(
+                    http,
+                    "https://mock.local/model.gguf",
+                    destPath,
+                    "model.gguf",
+                    stageIndex: 1,
+                    totalStages: 1,
+                    progress: null,
+                    CancellationToken.None);
+
+                Assert.Equal(10, handler.RequestedRangeFrom);
+                Assert.Equal(fullPayload, File.ReadAllBytes(destPath));
+                Assert.False(File.Exists(destPath + ".part"));
+
+                LocalAiServerState? loadingState = await LocalAiManager.ProbeHealthEndpointAsync(
+                    "https://mock.local",
+                    CancellationToken.None,
+                    http);
+                Assert.Equal(LocalAiServerState.LoadingModel, loadingState);
+            }
+        }
+
+        private sealed class RangeAndHealthHandler : HttpMessageHandler
+        {
+            private readonly byte[] _payload;
+            public long? RequestedRangeFrom { get; private set; }
+
+            public RangeAndHealthHandler(byte[] payload) => _payload = payload;
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (request.RequestUri.AbsolutePath == "/health")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                    {
+                        Content = new StringContent("{\"error\":{\"code\":503,\"message\":\"Loading model\"}}", Encoding.UTF8, "application/json")
+                    });
+                }
+
+                long start = request.Headers.Range?.Ranges?.FirstOrDefault()?.From ?? 0;
+                RequestedRangeFrom = request.Headers.Range?.Ranges?.FirstOrDefault()?.From;
+                byte[] slice = _payload.Skip((int)start).ToArray();
+                var resp = new HttpResponseMessage(start > 0 ? HttpStatusCode.PartialContent : HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(slice)
+                };
+                resp.Content.Headers.ContentLength = slice.Length;
+                return Task.FromResult(resp);
             }
         }
 

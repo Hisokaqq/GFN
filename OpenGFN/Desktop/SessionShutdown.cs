@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenGFN.AI;
 using OpenGFN.Cloud;
 using OpenGFN.Core;
 using OpenGFN.Persistence;
@@ -21,6 +22,15 @@ namespace OpenGFN.Desktop
         public static async Task ExecuteAsync(string baseDirectory, string registryManifestUrl)
         {
             Logger.Info("Shutdown Session requested — flushing persistence and ending GeForce NOW session...");
+
+            try
+            {
+                LocalAiManager.StopServer();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Local AI server stop skipped: {ex.Message}");
+            }
 
             try
             {

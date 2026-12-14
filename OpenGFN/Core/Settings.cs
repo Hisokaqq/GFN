@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using OpenGFN.AI;
 
 namespace OpenGFN.Core
 {
@@ -101,6 +102,33 @@ namespace OpenGFN.Core
         [DataMember(Name = "geminiApiKey")]
         public string GeminiApiKey { get; set; } = string.Empty;
 
+        [DataMember(Name = "localAiAutoStart")]
+        public bool LocalAiAutoStart { get; set; } = false;
+
+        [DataMember(Name = "localAiPort")]
+        public int LocalAiPort { get; set; } = LocalAiManager.DefaultPort;
+
+        [DataMember(Name = "localAiContextSize")]
+        public int LocalAiContextSize { get; set; } = LocalAiManager.DefaultContextSize;
+
+        [DataMember(Name = "localAiGpuLayers")]
+        public int LocalAiGpuLayers { get; set; } = LocalAiManager.DefaultGpuLayers;
+
+        [DataMember(Name = "localAiLlamaCppUrl")]
+        public string LocalAiLlamaCppUrl { get; set; } = LocalAiManager.DefaultLlamaCppCudaUrl;
+
+        [DataMember(Name = "localAiCudaRuntimeUrl")]
+        public string LocalAiCudaRuntimeUrl { get; set; } = LocalAiManager.DefaultCudaRuntimeUrl;
+
+        [DataMember(Name = "localAiModelUrl")]
+        public string LocalAiModelUrl { get; set; } = LocalAiManager.DefaultModelUrl;
+
+        [DataMember(Name = "localAiModelPath")]
+        public string LocalAiModelPath { get; set; } = string.Empty;
+
+        [DataMember(Name = "localAiSystemPrompt")]
+        public string LocalAiSystemPrompt { get; set; } = LocalAiManager.DefaultSystemPrompt;
+
         [OnDeserializing]
         private void OnDeserializing(StreamingContext context)
         {
@@ -124,6 +152,15 @@ namespace OpenGFN.Core
             CustomWallpaperPath = string.Empty;
             JumpIntoActionTarget = string.Empty;
             GeminiApiKey = string.Empty;
+            LocalAiAutoStart = false;
+            LocalAiPort = LocalAiManager.DefaultPort;
+            LocalAiContextSize = LocalAiManager.DefaultContextSize;
+            LocalAiGpuLayers = LocalAiManager.DefaultGpuLayers;
+            LocalAiLlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl;
+            LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
+            LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
+            LocalAiModelPath = string.Empty;
+            LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt;
         }
 
         public static void Load(string baseDirectory)
@@ -225,6 +262,33 @@ namespace OpenGFN.Core
             { loaded.GameSavesManifestUrl = defaults.GameSavesManifestUrl; changed = true; }
             if (IsPlaceholder(loaded.RegistryManifestUrl) && !IsPlaceholder(defaults.RegistryManifestUrl))
             { loaded.RegistryManifestUrl = defaults.RegistryManifestUrl; changed = true; }
+
+            int clampedPort = LocalAiManager.ClampPort(loaded.LocalAiPort);
+            if (loaded.LocalAiPort != clampedPort)
+            { loaded.LocalAiPort = clampedPort; changed = true; }
+
+            int clampedCtx = LocalAiManager.ClampContextSize(loaded.LocalAiContextSize);
+            if (loaded.LocalAiContextSize != clampedCtx)
+            { loaded.LocalAiContextSize = clampedCtx; changed = true; }
+
+            int clampedNgl = LocalAiManager.ClampGpuLayers(loaded.LocalAiGpuLayers);
+            if (loaded.LocalAiGpuLayers != clampedNgl)
+            { loaded.LocalAiGpuLayers = clampedNgl; changed = true; }
+
+            if (string.IsNullOrWhiteSpace(loaded.LocalAiLlamaCppUrl))
+            { loaded.LocalAiLlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl; changed = true; }
+
+            if (loaded.LocalAiCudaRuntimeUrl == null)
+            { loaded.LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl; changed = true; }
+
+            if (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl))
+            { loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl; changed = true; }
+
+            if (loaded.LocalAiModelPath == null)
+            { loaded.LocalAiModelPath = string.Empty; changed = true; }
+
+            if (loaded.LocalAiSystemPrompt == null)
+            { loaded.LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt; changed = true; }
 
             if (changed)
                 Save();

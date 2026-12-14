@@ -102,7 +102,8 @@ namespace OpenGFN.Cloud
             "CryptnetUrlCache",
             "PortableApps",
             "SilentApps",
-            "Zxplorer"
+            "Zxplorer",
+            "LocalAI"
         };
 
         private static readonly HashSet<string> ExcludedSensitiveFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
