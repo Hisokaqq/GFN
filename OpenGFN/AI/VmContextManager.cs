@@ -264,7 +264,8 @@ namespace OpenGFN.AI
             sb.AppendLine($"- Host: GeForce NOW Windows x64 VM (non-admin kiosk user; workspace `{baseDirectory}`; project: {RepoUrl}).");
             sb.AppendLine("- Persistence: `I:\\`, Documents, AppData, Saved Games persist across sessions; most other `C:\\` paths reset. Shutdown via `GFNUnchained.exe --shutdown`.");
             sb.AppendLine("- Blocked Windows binaries: never use `powershell.exe`, `notepad.exe`, or `explorer.exe` browsing. Use portable `pwsh.exe`, Notepad++, Explorer++, and Waterfox.");
-            sb.AppendLine($"- Tool rules: Always use `launch_app` (with optional `url`) to open browsers/apps — never search `C:\\Program Files` or download already-installed portable apps. Use `get_ui_tree` before clicking (auto-falls back to OCR + Vision). Local API `:{apiPort}/v1`, MCP `:{mcpPort}/mcp`, Emergency Stop `Ctrl+Alt+Esc`.");
+            sb.AppendLine($"- Tools: Use `launch_app` (with optional `url`) for apps/browsers, `download_file` to save binaries, and `get_ui_tree` before clicking (auto OCR+Vision). API `:{apiPort}/v1`, MCP `:{mcpPort}/mcp`, Stop `Ctrl+Alt+Esc`.");
+            sb.AppendLine("- VERIFY: Never fake actions, never write `.txt` guides instead of doing the task, and never claim a download/click succeeded without verifying on disk or UI. If login/CAPTCHA blocks you, stop and tell the user.");
 
             if (apps.Count > 0)
             {

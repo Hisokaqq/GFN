@@ -361,8 +361,8 @@ namespace OpenGFN.AI
 
             string assistantSettingsJson = MiniJson.Serialize(new Dictionary<string, object>
             {
-                ["temperature"] = 0.7,
-                ["enableTemperature"] = false,
+                ["temperature"] = 0.2,
+                ["enableTemperature"] = true,
                 ["topP"] = 1,
                 ["enableTopP"] = false,
                 ["maxTokens"] = 8192,

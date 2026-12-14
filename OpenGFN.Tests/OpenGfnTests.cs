@@ -1949,6 +1949,19 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
                         Assert.False(launchRes.IsError);
                         Assert.Contains("waterfox.exe", launchRes.Text);
                         Assert.Contains("nexusmods.com/liesofp", launchRes.Text);
+
+                        // 9. download_file saves binary payload directly to disk and returns verified byte count
+                        string dlDest = Path.Combine(baseDir, "Downloads", "test-mod.zip");
+                        McpToolCallResult dlRes = await mcp.ExecuteToolAsync(
+                            "download_file",
+                            new Dictionary<string, object> { ["url"] = "https://mock-web.local/mod.zip", ["destination_path"] = dlDest },
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: true,
+                            CancellationToken.None);
+                        Assert.False(dlRes.IsError);
+                        Assert.True(File.Exists(dlDest));
+                        Assert.Contains("\"bytes\":", dlRes.Text);
                     }
                 }
             }
@@ -2043,6 +2056,13 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
 
                 if (host == "mock-web.local")
                 {
+                    if (request.RequestUri.AbsolutePath == "/mod.zip")
+                    {
+                        byte[] zipBytes = Encoding.UTF8.GetBytes("PK-MOCK-MOD-ARCHIVE");
+                        var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+                        resp.Content.Headers.ContentLength = zipBytes.Length;
+                        return Task.FromResult(resp);
+                    }
                     string page = "<html><head><title>GPU Spec</title></head><body><p>RTX 5080 Blackwell 48GB VRAM verified.</p></body></html>";
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page, Encoding.UTF8, "text/html") });
                 }

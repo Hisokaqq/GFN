@@ -536,6 +536,16 @@ namespace OpenGFN.AI
                     "app"));
 
                 tools.Add(ToolSchema(
+                    "download_file",
+                    "Download a binary or archive file (zip, mod, exe, etc.) from a direct http:// or https:// URL to a local path on disk and return the verified byte size.",
+                    new Dictionary<string, object>
+                    {
+                        ["url"] = Prop("string", "Direct http:// or https:// URL to download."),
+                        ["destination_path"] = Prop("string", "Target file path on disk (e.g. I:\\Apps\\GFNUnchained\\Downloads\\mod.zip).")
+                    },
+                    "url", "destination_path"));
+
+                tools.Add(ToolSchema(
                     "run_command",
                     "Execute a command using portable PowerShell 7 (pwsh.exe) on the local VM and return stdout/stderr/exit code.",
                     new Dictionary<string, object>
@@ -687,7 +697,7 @@ namespace OpenGFN.AI
 
                 // PC tools
                 if (name == "read_file" || name == "write_file" || name == "list_directory" ||
-                    name == "list_installed_apps" || name == "launch_app" || name == "run_command")
+                    name == "list_installed_apps" || name == "launch_app" || name == "download_file" || name == "run_command")
                 {
                     if (!pcToolsEnabled)
                         return ErrorResult("Local PC tools are disabled in GFN Unchained Control Hub -> Local AI.");
@@ -753,6 +763,15 @@ namespace OpenGFN.AI
                                 ["pid"] = pid
                             })
                         };
+                    }
+
+                    if (name == "download_file")
+                    {
+                        string dlUrl = MiniJson.GetString(args, "url");
+                        string destPath = MiniJson.GetString(args, "destination_path");
+                        McpToolCallResult gate = CheckConfirmation(name, $"Download file to {destPath}", $"URL: {dlUrl}\nDestination: {destPath}", fullAutoEnabled);
+                        if (gate != null) return gate;
+                        return new McpToolCallResult { Text = await RunDownloadFileAsync(dlUrl, destPath, ct).ConfigureAwait(false) };
                     }
 
                     if (name == "write_file")
@@ -1211,6 +1230,41 @@ namespace OpenGFN.AI
         // ---------------------------------------------------------------------
         // Local PC Tools (files + portable pwsh.exe, never Windows powershell.exe)
         // ---------------------------------------------------------------------
+        private async Task<string> RunDownloadFileAsync(string url, string destinationPath, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new ArgumentException("Valid http:// or https:// URL is required.");
+            }
+            if (string.IsNullOrWhiteSpace(destinationPath))
+                throw new ArgumentException("destination_path is required.");
+
+            string expanded = Environment.ExpandEnvironmentVariables(destinationPath.Trim().Trim('"'));
+            string parent = Path.GetDirectoryName(expanded);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+
+            await LocalAiManager.DownloadFileWithResumeAsync(
+                _webHttp,
+                uri.ToString(),
+                expanded,
+                Path.GetFileName(expanded),
+                stageIndex: 1,
+                totalStages: 1,
+                progress: null,
+                ct).ConfigureAwait(false);
+
+            long len = new FileInfo(expanded).Length;
+            return MiniJson.Serialize(new Dictionary<string, object>
+            {
+                ["ok"] = true,
+                ["path"] = expanded,
+                ["bytes"] = len,
+                ["size"] = LocalAiManager.FormatBytes(len)
+            });
+        }
+
         private static string RunReadFile(string path)
         {
             if (string.IsNullOrWhiteSpace(path))
