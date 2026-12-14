@@ -138,8 +138,8 @@ namespace OpenGFN.AI
     /// <summary>
     /// Manages persistent Local AI inference on GeForce NOW under I:\Apps\GFNUnchained\LocalAI\:
     /// - llama.cpp CUDA 12.4 portable (llama-server.exe) + CUDA runtime DLLs in LocalAI\bin\.
-    /// - Single unrestricted all-in-one model: Huihui-Qwen3.5-35B-A3B-abliterated Q8_0 (36.9 GB)
-    ///   + built-in Vision projector mmproj-Q8_0 (0.61 GB) in LocalAI\models\ — supporting native Thinking Modes
+    /// - Single unrestricted all-in-one dense model: Huihui-Qwen3.5-27B-abliterated Q8_0 (28.60 GB)
+    ///   + built-in Vision projector mmproj-Q8_0 (0.63 GB) in LocalAI\models\ — supporting native Thinking Modes
     ///   (Off / Low / Medium / High in Cherry Studio), Vision screenshot inspection, and MCP Tool Calling in ONE model.
     /// - Portable Cherry Studio desktop app in LocalAI\ChatApp\ with all app data & chats persisted in LocalAI\chat-data\.
     /// - Local zero-NuGet MCP Streamable HTTP tool server (port 8095) exposing PC tools, Web Search, and Desktop GUI Control.
@@ -158,13 +158,13 @@ namespace OpenGFN.AI
         public const string DefaultCudaRuntimeUrl =
             "https://github.com/ggml-org/llama.cpp/releases/download/b13171/cudart-llama-bin-win-cuda-12.4-x64.zip";
 
-        // Verified HTTP 200 single unrestricted all-in-one model (Thinking + Vision + Tool Calling, 36.9 GB)
+        // Verified HTTP 200 single unrestricted dense all-in-one model (27B active params, Thinking + Vision + Tool Calling, 28.60 GB)
         public const string DefaultModelUrl =
-            "https://huggingface.co/mradermacher/Huihui-Qwen3.5-35B-A3B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-35B-A3B-abliterated.Q8_0.gguf";
+            "https://huggingface.co/mradermacher/Huihui-Qwen3.5-27B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-27B-abliterated.Q8_0.gguf";
 
-        // Verified HTTP 200 paired Vision projector for the same single model (0.61 GB)
+        // Verified HTTP 200 paired Vision projector for the same single dense model (0.63 GB)
         public const string DefaultMmprojUrl =
-            "https://huggingface.co/mradermacher/Huihui-Qwen3.5-35B-A3B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-35B-A3B-abliterated.mmproj-Q8_0.gguf";
+            "https://huggingface.co/mradermacher/Huihui-Qwen3.5-27B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-27B-abliterated.mmproj-Q8_0.gguf";
 
         // Legacy URLs auto-migrated during settings upgrade to keep strictly ONE unrestricted model
         internal const string LegacyStandardQwen3CoderUrl =
@@ -173,9 +173,15 @@ namespace OpenGFN.AI
         internal const string LegacyAbliteratedQwen3CoderUrl =
             "https://huggingface.co/mradermacher/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF/resolve/main/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q8_0.gguf";
 
-        public const string DefaultModelFileName = "Huihui-Qwen3.5-35B-A3B-abliterated.Q8_0.gguf";
-        public const string DefaultMmprojFileName = "Huihui-Qwen3.5-35B-A3B-abliterated.mmproj-Q8_0.gguf";
-        public const string DefaultModelAlias = "Qwen3.5-35B-A3B";
+        internal const string LegacyAbliteratedQwen35MoeUrl =
+            "https://huggingface.co/mradermacher/Huihui-Qwen3.5-35B-A3B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-35B-A3B-abliterated.Q8_0.gguf";
+
+        internal const string LegacyAbliteratedQwen35MoeMmprojUrl =
+            "https://huggingface.co/mradermacher/Huihui-Qwen3.5-35B-A3B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-35B-A3B-abliterated.mmproj-Q8_0.gguf";
+
+        public const string DefaultModelFileName = "Huihui-Qwen3.5-27B-abliterated.Q8_0.gguf";
+        public const string DefaultMmprojFileName = "Huihui-Qwen3.5-27B-abliterated.mmproj-Q8_0.gguf";
+        public const string DefaultModelAlias = "Qwen3.5-27B";
         public const string ShortcutFileName = "Local AI Chat (Qwen3.5).lnk";
         internal const string LegacyShortcutFileName = "Local AI Chat (Qwen3-Coder).lnk";
 
@@ -262,7 +268,8 @@ namespace OpenGFN.AI
                 return false;
             string t = url.Trim();
             return string.Equals(t, LegacyStandardQwen3CoderUrl, StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(t, LegacyAbliteratedQwen3CoderUrl, StringComparison.OrdinalIgnoreCase);
+                   string.Equals(t, LegacyAbliteratedQwen3CoderUrl, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(t, LegacyAbliteratedQwen35MoeUrl, StringComparison.OrdinalIgnoreCase);
         }
 
         public static string ResolveModelPath(string baseDirectory, string configuredModelPath, string configuredModelUrl)
@@ -807,7 +814,7 @@ namespace OpenGFN.AI
             SaveConfig(baseDirectory, s);
             CreateAndSyncDesktopShortcut(baseDirectory, desktopDirectoryOverride, selfExePathOverride);
 
-            ReportProgress(progress, "Complete", totalStages, totalStages, 1, 1, 0, 100.0, "Local AI (Qwen3.5-35B-A3B Unrestricted) & Cherry Studio ready!");
+            ReportProgress(progress, "Complete", totalStages, totalStages, 1, 1, 0, 100.0, "Local AI (Qwen3.5-27B Dense Unrestricted) & Cherry Studio ready!");
         }
 
         /// <summary>
@@ -913,7 +920,7 @@ namespace OpenGFN.AI
                         Path.GetDirectoryName(selfExe),
                         "--local-ai-chat",
                         iconPath,
-                        "Open GFN Unchained Local AI (Cherry Studio + Qwen3.5-35B-A3B)");
+                        "Open GFN Unchained Local AI (Cherry Studio + Qwen3.5-27B Dense)");
 
                     NativeMethods.RefreshShellIcons();
                 }

@@ -2133,7 +2133,7 @@ namespace OpenGFN.Desktop
         {
             var page = new Panel();
 
-            var lblHeader = CreateSectionLabel("Local AI (Qwen3.5-35B-A3B Unrestricted  •  Thinking + Vision + MCP)", new Point(18, 4));
+            var lblHeader = CreateSectionLabel("Local AI (Qwen3.5-27B Dense Unrestricted  •  Thinking + Vision + MCP)", new Point(18, 4));
 
             // --- Card 1: Status, Download Progress, Lifecycle & Automation Controls (548 x 156) ---
             var statusCard = CreateMetricCard(new Point(18, 26), new Size(548, 156));
@@ -2364,7 +2364,7 @@ namespace OpenGFN.Desktop
 
             var lblModelUrl = new Label
             {
-                Text = "GGUF Download URL (default: Huihui-Qwen3.5-35B-A3B-abliterated Q8_0 + mmproj):",
+                Text = "GGUF Download URL (default: Huihui-Qwen3.5-27B-abliterated Q8_0 + mmproj):",
                 Location = new Point(12, 55),
                 Size = new Size(524, 15),
                 Font = new Font("Segoe UI", 7.9f),
@@ -2647,9 +2647,9 @@ namespace OpenGFN.Desktop
             switch (state)
             {
                 case LocalAiServerState.NotInstalled:
-                    _lblLocalAiStatus.Text = "○  Not Installed  •  Click Install for Qwen3.5-35B-A3B + Cherry Studio";
+                    _lblLocalAiStatus.Text = "○  Not Installed  •  Click Install for Qwen3.5-27B Dense + Cherry Studio";
                     _lblLocalAiStatus.ForeColor = TextMuted;
-                    _lblLocalAiProgress.Text = $"Single model + mmproj + Cherry Studio (~38.6 GB) -> {LocalAiManager.GetRootDir(_baseDirectory)}";
+                    _lblLocalAiProgress.Text = $"Single dense model + mmproj + Cherry Studio (~30.3 GB) -> {LocalAiManager.GetRootDir(_baseDirectory)}";
                     _barLocalAiProgress.Value = 0;
                     _btnLocalAiInstall.Text = "⬇ Install";
                     _btnLocalAiStartStop.Text = "▶ Start";
@@ -2714,8 +2714,8 @@ namespace OpenGFN.Desktop
                 bool alreadyInstalled = LocalAiManager.IsInstalled(_baseDirectory, Settings.Current);
                 string targetModel = LocalAiManager.ResolveModelPath(_baseDirectory, Settings.Current.LocalAiModelPath, Settings.Current.LocalAiModelUrl);
                 string confirmMsg = alreadyInstalled
-                    ? $"Verify/update llama.cpp CUDA 12.4, portable Cherry Studio, and single model in:\n{LocalAiManager.GetRootDir(_baseDirectory)}\n\nExisting up-to-date files will be reused."
-                    : $"Download and install ONE unrestricted all-in-one model:\n• llama.cpp CUDA 12.4 portable (~770 MB)\n• Portable Cherry Studio desktop app (~334 MB)\n• {Path.GetFileName(targetModel)} (~36.9 GB) + Vision mmproj (~0.61 GB)\n\nOld unused GGUF files in LocalAI\\models\\ & LocalAI\\vision\\ will be cleaned up automatically to save space.\nAll downloads support resume if cancelled.";
+                    ? $"Verify/update llama.cpp CUDA 12.4, portable Cherry Studio, and single dense model in:\n{LocalAiManager.GetRootDir(_baseDirectory)}\n\nExisting up-to-date files will be reused."
+                    : $"Download and install ONE unrestricted dense all-in-one model:\n• llama.cpp CUDA 12.4 portable (~770 MB)\n• Portable Cherry Studio desktop app (~334 MB)\n• {Path.GetFileName(targetModel)} (~28.6 GB) + Vision mmproj (~0.63 GB)\n\nOld unused GGUF files in LocalAI\\models\\ & LocalAI\\vision\\ will be cleaned up automatically to save space.\nAll downloads support resume if cancelled.";
 
                 DialogResult confirm = MessageBox.Show(
                     confirmMsg,
@@ -2764,7 +2764,7 @@ namespace OpenGFN.Desktop
                 if (!IsDisposed && !Disposing)
                 {
                     MessageBox.Show(
-                        "Local AI (Qwen3.5-35B-A3B Unrestricted + Thinking + Vision) & Cherry Studio ready!\n\nSwitch Thinking Mode (Off / Low / Medium / High) directly per chat inside Cherry Studio.\nChats & settings persist in I:\\Apps\\GFNUnchained\\LocalAI\\chat-data\\.",
+                        "Local AI (Qwen3.5-27B Dense Unrestricted + Thinking + Vision) & Cherry Studio ready!\n\nSwitch Thinking Mode (Off / Low / Medium / High) directly per chat inside Cherry Studio.\nChats & settings persist in I:\\Apps\\GFNUnchained\\LocalAI\\chat-data\\.",
                         "GFN Unchained — Local AI",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);

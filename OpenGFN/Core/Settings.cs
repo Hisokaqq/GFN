@@ -23,7 +23,7 @@ namespace OpenGFN.Core
         };
 
         [DataMember(Name = "settingsSchemaVersion")]
-        public int SettingsSchemaVersion { get; set; } = 7;
+        public int SettingsSchemaVersion { get; set; } = 8;
 
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
@@ -261,16 +261,21 @@ namespace OpenGFN.Core
                 changed = true;
             }
 
-            if (loaded.SettingsSchemaVersion < 7)
+            if (loaded.SettingsSchemaVersion < 8)
             {
-                // Migrate legacy dual/Qwen3-Coder URLs to the single unrestricted Qwen3.5-35B-A3B (Thinking + Vision) model
+                // Migrate legacy Qwen3-Coder and Qwen3.5-35B-A3B MoE defaults to dense Huihui-Qwen3.5-27B-abliterated Q8_0
                 if (string.IsNullOrWhiteSpace(loaded.LocalAiModelPath) &&
                     (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl) || LocalAiManager.IsLegacyDefaultModelUrl(loaded.LocalAiModelUrl)))
                 {
                     loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
                     loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
                 }
-                loaded.SettingsSchemaVersion = 7;
+                else if (string.Equals(loaded.LocalAiMmprojUrl?.Trim(), LocalAiManager.LegacyAbliteratedQwen35MoeMmprojUrl, StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(loaded.LocalAiModelUrl?.Trim(), LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
+                }
+                loaded.SettingsSchemaVersion = 8;
                 changed = true;
             }
 
