@@ -1191,6 +1191,7 @@ namespace OpenGFN.Desktop
                 Settings.Current.GeminiApiKey = _txtGeminiApiKey.Text.Trim();
                 Settings.Save();
                 GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey, _baseDirectory);
+                SilentAppInstaller.RemoveBrokenBrowserEnvVar(broadcast: false);
                 RefreshGeminiUiState();
                 _lblGeminiStatus.Text = string.IsNullOrWhiteSpace(Settings.Current.GeminiApiKey)
                     ? "Cleared GEMINI_API_KEY from settings.json && HKCU\\Environment."
@@ -1207,8 +1208,8 @@ namespace OpenGFN.Desktop
 
             var lblAuthNote = new Label
             {
-                Text = "OAuth login tokens in Windows Credential Manager are automatically synced to I:\\...\\Gemini\\wincred-backup.json\n" +
-                       "and restored on every new VM boot so Antigravity remembers your login. %APPDATA%\\Antigravity persists via Shutdown.",
+                Text = "Windows Credential Manager OAuth tokens auto-sync to I:\\...\\Gemini\\wincred-backup.json\n" +
+                       "and restore on every new VM boot so Antigravity remembers your login automatically.",
                 Location = new Point(22, 122),
                 Size = new Size(536, 40),
                 Font = new Font("Segoe UI", 8.3f),
@@ -1247,19 +1248,37 @@ namespace OpenGFN.Desktop
             var btnSetWaterfox = CreateCardButton("🌐  Set Waterfox Default Browser", new Point(296, 326), new Size(260, 38));
             btnSetWaterfox.Click += (s, e) =>
             {
-                bool ok = SilentAppInstaller.SetWaterfoxAsDefaultBrowser(_baseDirectory);
-                MessageBox.Show(
-                    ok
-                        ? "Waterfox is now set as the default browser for http, https, .htm, and .html."
-                        : "Waterfox is not installed in PortableApps\\Waterfox yet.",
-                    "GFN Unchained — Default Browser",
-                    MessageBoxButtons.OK,
-                    ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                DefaultBrowserResult res = SilentAppInstaller.SetWaterfoxAsDefaultBrowser(_baseDirectory);
+                if (res == DefaultBrowserResult.AppliedSilently)
+                {
+                    MessageBox.Show(
+                        "Waterfox is now set as the default browser for http, https, .htm, and .html.",
+                        "GFN Unchained — Default Browser",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                else if (res == DefaultBrowserResult.RegisteredNeedsWindowsSettings)
+                {
+                    SilentAppInstaller.OpenWindowsDefaultAppsForWaterfox();
+                    MessageBox.Show(
+                        "Waterfox is registered, but Windows 11 UCPD requires one confirmation click.\n\nWindows Default Apps has been opened — click 'Set default' next to Waterfox.",
+                        "GFN Unchained — Default Browser",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                else
+                {
+                    MessageBox.Show(
+                        "Waterfox is not installed in PortableApps\\Waterfox yet.",
+                        "GFN Unchained — Default Browser",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
             };
 
             var lblBrowserHint = new Label
             {
-                Text = "Waterfox is automatically configured as default browser (http/https) on boot instead of Microsoft Edge.",
+                Text = "Waterfox is registered for http/https on boot (replaces Microsoft Edge for OAuth links).",
                 Location = new Point(22, 372),
                 Size = new Size(540, 22),
                 Font = new Font("Segoe UI", 8.3f),
@@ -1297,8 +1316,8 @@ namespace OpenGFN.Desktop
                 ? $"Junction : ACTIVE  ({linkPath} -> {persistedDir})"
                 : $"Junction : NOT LINKED  ({persistedDir})";
             string loginLine = savedCreds > 0
-                ? $"Login    : SAVED  ({savedCreds} Windows Credential Manager token(s) backed up on I:\\)"
-                : "Login    : Not saved yet (sign in once in agy; synced automatically every 5s)";
+                ? $"Login    : SAVED  ({savedCreds} Windows Credential token(s) backed up on I:\\)"
+                : "Login    : Not saved yet (sign in once in agy; auto-synced every 5s)";
             string cliLine = !string.IsNullOrEmpty(cliExe)
                 ? $"CLI      : INSTALLED  ({cliExe})"
                 : "CLI      : Not downloaded yet (installed automatically via PortableApps)";
@@ -1313,6 +1332,7 @@ namespace OpenGFN.Desktop
                 Settings.Current.GeminiApiKey = _txtGeminiApiKey.Text.Trim();
                 Settings.Save();
                 GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey, _baseDirectory);
+                SilentAppInstaller.RemoveBrokenBrowserEnvVar(broadcast: false);
 
                 string agyPath = GeminiPersistenceManager.FindAntigravityCliExe(_baseDirectory);
                 if (string.IsNullOrEmpty(agyPath))

@@ -15,6 +15,13 @@ using OpenGFN.Steam;
 
 namespace OpenGFN.Installers
 {
+    internal enum DefaultBrowserResult
+    {
+        WaterfoxNotInstalled,
+        AppliedSilently,
+        RegisteredNeedsWindowsSettings
+    }
+
     internal static class SilentAppInstaller
     {
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
@@ -44,9 +51,15 @@ namespace OpenGFN.Installers
                 "dotnet");
             string powershellRoot = Path.Combine(baseDirectory, "SilentApps", "Powershell");
             string portableAppsRoot = Path.Combine(baseDirectory, "PortableApps");
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
             Environment.SetEnvironmentVariable("DOTNET_ROOT", dotnetRoot);
             Environment.SetEnvironmentVariable("POWERSHELL_ROOT", powershellRoot);
+            if (!string.IsNullOrWhiteSpace(userProfile) && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HOME")))
+                Environment.SetEnvironmentVariable("HOME", userProfile);
+
+            // Never leave a Windows path in BROWSER (breaks CLI browser launchers that split BROWSER on ':').
+            RemoveBrokenBrowserEnvVar(broadcast: false);
 
             string currentPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
             currentPath = AddPathIfMissing(currentPath, dotnetRoot);
@@ -65,6 +78,8 @@ namespace OpenGFN.Installers
                     {
                         envKey.SetValue("DOTNET_ROOT", dotnetRoot, RegistryValueKind.String);
                         envKey.SetValue("POWERSHELL_ROOT", powershellRoot, RegistryValueKind.String);
+                        if (!string.IsNullOrWhiteSpace(userProfile) && envKey.GetValue("HOME") == null)
+                            envKey.SetValue("HOME", userProfile, RegistryValueKind.String);
 
                         string userPath = envKey.GetValue("Path", string.Empty)?.ToString() ?? string.Empty;
                         userPath = AddPathIfMissing(userPath, dotnetRoot);
@@ -515,18 +530,32 @@ namespace OpenGFN.Installers
             return null;
         }
 
+        public static string BuildWaterfoxOpenCommand(string waterfoxExePath)
+        {
+            return $"\"{waterfoxExePath}\" -osint -url \"%1\"";
+        }
+
+        public static bool IsWaterfoxProgId(string progId)
+        {
+            if (string.IsNullOrWhiteSpace(progId))
+                return false;
+
+            return string.Equals(progId, WaterfoxProgId, StringComparison.OrdinalIgnoreCase) ||
+                   progId.StartsWith("WaterfoxURL", StringComparison.OrdinalIgnoreCase) ||
+                   progId.StartsWith("WaterfoxHTML", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static void ApplyUserFileAssociations(string baseDirectory, string silentDir)
         {
             if (string.IsNullOrWhiteSpace(baseDirectory))
                 return;
 
+            RemoveBrokenBrowserEnvVar(broadcast: false);
+
             string portableDir = Path.Combine(baseDirectory, "PortableApps");
             string waterfoxExe = FindPortableBinary(Path.Combine(portableDir, "Waterfox"), "waterfox.exe");
             string nppExe = FindPortableBinary(Path.Combine(portableDir, "Notepad++"), "notepad++.exe");
             string peazipExe = FindPortableBinary(Path.Combine(portableDir, "PeaZip File Explorer Archiver"), "PeaZip File Explorer Archiver.exe");
-
-            if (!string.IsNullOrEmpty(waterfoxExe))
-                SetBrowserEnvironmentVariable(waterfoxExe);
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return;
@@ -558,32 +587,91 @@ namespace OpenGFN.Installers
             }
         }
 
-        public static bool SetWaterfoxAsDefaultBrowser(string baseDirectory)
+        public static DefaultBrowserResult SetWaterfoxAsDefaultBrowser(string baseDirectory)
         {
+            RemoveBrokenBrowserEnvVar(broadcast: true);
+
             if (string.IsNullOrWhiteSpace(baseDirectory))
-                return false;
+                return DefaultBrowserResult.WaterfoxNotInstalled;
 
             string waterfoxExe = FindPortableBinary(Path.Combine(baseDirectory, "PortableApps", "Waterfox"), "waterfox.exe");
             if (string.IsNullOrEmpty(waterfoxExe))
-                return false;
+                return DefaultBrowserResult.WaterfoxNotInstalled;
 
-            SetBrowserEnvironmentVariable(waterfoxExe);
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                return true;
+                return DefaultBrowserResult.AppliedSilently;
 
-            SetWaterfoxAsDefaultBrowser(waterfoxExe, Path.Combine(baseDirectory, "SilentApps"));
+            DefaultBrowserResult result = SetWaterfoxAsDefaultBrowser(waterfoxExe, Path.Combine(baseDirectory, "SilentApps"));
             NativeMethods.RefreshShellIcons();
-            return true;
+            return result;
         }
 
-        private static void SetWaterfoxAsDefaultBrowser(string waterfoxExe, string silentDir)
+        public static void OpenWindowsDefaultAppsForWaterfox()
         {
-            string openCmd = $"\"{waterfoxExe}\" \"%1\"";
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return;
 
-            // 1. Register URL-capable ProgID under HKCU\Software\Classes
-            RegisterProgId(WaterfoxProgId, "Waterfox Web Browser", waterfoxExe, isUrlProtocol: true);
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "ms-settings:defaultapps?registeredAppUser=Waterfox",
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "ms-settings:defaultapps",
+                        UseShellExecute = true
+                    });
+                }
+                catch { }
+            }
+        }
 
-            // 2. Register per-user StartMenuInternet + RegisteredApplications so Windows Shell recognizes Waterfox
+        private static DefaultBrowserResult SetWaterfoxAsDefaultBrowser(string waterfoxExe, string silentDir)
+        {
+            string openCmd = BuildWaterfoxOpenCommand(waterfoxExe);
+
+            // 1. Run Waterfox's own helper.exe /SetAsDefaultAppUser so Waterfox registers its native
+            //    signed WaterfoxURL-<hash> / WaterfoxHTML-<hash> ProgIDs and StartMenuInternet entries.
+            try
+            {
+                string waterfoxDir = Path.GetDirectoryName(waterfoxExe);
+                string helperExe = !string.IsNullOrEmpty(waterfoxDir)
+                    ? Path.Combine(waterfoxDir, "uninstall", "helper.exe")
+                    : null;
+                if (!string.IsNullOrEmpty(helperExe) && File.Exists(helperExe))
+                {
+                    using (Process helper = SteamDetach.StartClean(new ProcessStartInfo
+                    {
+                        FileName = helperExe,
+                        Arguments = "/SetAsDefaultAppUser",
+                        WorkingDirectory = waterfoxDir,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    }))
+                    {
+                        helper?.WaitForExit(5000);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Waterfox helper.exe registration skipped: {ex.Message}");
+            }
+
+            // 2. Discover native WaterfoxURL-* ProgID if created by helper.exe; otherwise use GFNUnchained.Waterfox.
+            string urlProgId = DiscoverWaterfoxUrlProgId() ?? WaterfoxProgId;
+            RegisterProgId(urlProgId, "Waterfox URL", waterfoxExe, isUrlProtocol: true, commandOverride: openCmd);
+            if (!string.Equals(urlProgId, WaterfoxProgId, StringComparison.OrdinalIgnoreCase))
+                RegisterProgId(WaterfoxProgId, "Waterfox Web Browser", waterfoxExe, isUrlProtocol: true, commandOverride: openCmd);
+
+            // 3. Ensure per-user StartMenuInternet + RegisteredApplications so Waterfox appears in Windows 11 Default Apps.
             using (RegistryKey clientKey = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox"))
             {
                 clientKey?.SetValue(string.Empty, "Waterfox");
@@ -604,20 +692,20 @@ namespace OpenGFN.Installers
             }
             using (RegistryKey urlAssoc = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox\Capabilities\URLAssociations"))
             {
-                urlAssoc?.SetValue("http", WaterfoxProgId);
-                urlAssoc?.SetValue("https", WaterfoxProgId);
+                urlAssoc?.SetValue("http", urlProgId);
+                urlAssoc?.SetValue("https", urlProgId);
             }
             using (RegistryKey fileAssoc = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox\Capabilities\FileAssociations"))
             {
-                fileAssoc?.SetValue(".htm", WaterfoxProgId);
-                fileAssoc?.SetValue(".html", WaterfoxProgId);
+                fileAssoc?.SetValue(".htm", urlProgId);
+                fileAssoc?.SetValue(".html", urlProgId);
             }
             using (RegistryKey regApps = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications"))
             {
                 regApps?.SetValue("Waterfox", @"Software\Clients\StartMenuInternet\Waterfox\Capabilities");
             }
 
-            // 3. Direct HKCU\Software\Classes\http & https fallbacks for tools that bypass UserChoice
+            // 4. Direct HKCU\Software\Classes\http & https fallbacks using -osint -url "%1"
             foreach (string proto in new[] { "http", "https" })
             {
                 using (RegistryKey protoKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{proto}"))
@@ -634,43 +722,117 @@ namespace OpenGFN.Installers
                 }
             }
 
-            // 4. Write valid Windows UserChoice hashes for http, https, .htm, .html via SetUserFTA.exe
-            AssociateProtocols(WaterfoxProgId, silentDir, "http", "https");
-            AssociateExtensions(WaterfoxProgId, silentDir, ".htm", ".html");
+            // 5. Apply UserChoice hashes via SetUserFTA.exe for http, https, .htm, .html
+            AssociateProtocols(urlProgId, silentDir, "http", "https");
+            AssociateExtensions(urlProgId, silentDir, ".htm", ".html");
 
-            Logger.Success($"Configured Waterfox as default browser ({waterfoxExe}).");
+            string activeHttpsProgId = GetCurrentHttpsUserChoiceProgId();
+            if (IsWaterfoxProgId(activeHttpsProgId))
+            {
+                Logger.Success($"Configured Waterfox as default browser ({activeHttpsProgId} -> {waterfoxExe}).");
+                return DefaultBrowserResult.AppliedSilently;
+            }
+
+            Logger.Warn($"Waterfox registered ({urlProgId}), but Windows kept https default as '{activeHttpsProgId ?? "(none)"}' (Windows 11 UCPD).");
+            return DefaultBrowserResult.RegisteredNeedsWindowsSettings;
         }
 
-        public static void SetBrowserEnvironmentVariable(string browserExePath)
+        private static string DiscoverWaterfoxUrlProgId()
         {
-            if (string.IsNullOrWhiteSpace(browserExePath))
-                return;
+            try
+            {
+                using (RegistryKey clients = Registry.CurrentUser.OpenSubKey(@"Software\Clients\StartMenuInternet"))
+                {
+                    if (clients != null)
+                    {
+                        foreach (string sub in clients.GetSubKeyNames())
+                        {
+                            if (sub.IndexOf("Waterfox", StringComparison.OrdinalIgnoreCase) < 0)
+                                continue;
 
-            Environment.SetEnvironmentVariable("BROWSER", browserExePath);
+                            using (RegistryKey urlAssoc = clients.OpenSubKey($@"{sub}\Capabilities\URLAssociations"))
+                            {
+                                string httpsProg = urlAssoc?.GetValue("https") as string;
+                                if (!string.IsNullOrWhiteSpace(httpsProg) &&
+                                    !string.Equals(httpsProg, WaterfoxProgId, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    return httpsProg;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                using (RegistryKey classes = Registry.CurrentUser.OpenSubKey(@"Software\Classes"))
+                {
+                    if (classes != null)
+                    {
+                        foreach (string name in classes.GetSubKeyNames())
+                        {
+                            if (name.StartsWith("WaterfoxURL-", StringComparison.OrdinalIgnoreCase))
+                                return name;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        private static string GetCurrentHttpsUserChoiceProgId()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"))
+                {
+                    return key?.GetValue("ProgId") as string;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Clears any stale BROWSER environment variable from the current process and HKCU\Environment.
+        /// Setting BROWSER to a Windows path (e.g. I:\...\waterfox.exe) breaks CLI OAuth browser launchers
+        /// that parse BROWSER using ':' as a POSIX list separator.
+        /// </summary>
+        public static void RemoveBrokenBrowserEnvVar(bool broadcast = true)
+        {
+            Environment.SetEnvironmentVariable("BROWSER", null);
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return;
 
             try
             {
+                bool deleted = false;
                 using (RegistryKey envKey = Registry.CurrentUser.CreateSubKey("Environment"))
                 {
-                    if (envKey != null)
+                    if (envKey != null && envKey.GetValue("BROWSER") != null)
                     {
-                        envKey.SetValue("BROWSER", browserExePath, RegistryValueKind.String);
+                        envKey.DeleteValue("BROWSER", throwOnMissingValue: false);
                         envKey.Flush();
+                        deleted = true;
                     }
                 }
 
-                NativeMethods.BroadcastEnvironmentChange();
+                if (deleted && broadcast)
+                    NativeMethods.BroadcastEnvironmentChange();
             }
-            catch (Exception ex)
-            {
-                Logger.Warn($"Could not persist HKCU\\Environment\\BROWSER: {ex.Message}");
-            }
+            catch { }
         }
 
-        private static void RegisterProgId(string progId, string friendlyName, string exePath, bool isUrlProtocol = false)
+        private static void RegisterProgId(
+            string progId,
+            string friendlyName,
+            string exePath,
+            bool isUrlProtocol = false,
+            string commandOverride = null)
         {
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{progId}"))
             {
@@ -684,7 +846,7 @@ namespace OpenGFN.Installers
             }
             using (RegistryKey cmdKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{progId}\shell\open\command"))
             {
-                cmdKey?.SetValue(string.Empty, $"\"{exePath}\" \"%1\"");
+                cmdKey?.SetValue(string.Empty, commandOverride ?? $"\"{exePath}\" \"%1\"");
             }
         }
 
@@ -728,10 +890,21 @@ namespace OpenGFN.Installers
                     FileName = setUserFta,
                     Arguments = $"{extensionOrProtocol} {progId}",
                     CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
                 }))
                 {
-                    p?.WaitForExit(3000);
+                    if (p != null)
+                    {
+                        p.WaitForExit(3000);
+                        if (p.ExitCode != 0)
+                        {
+                            string err = (p.StandardError.ReadToEnd() + " " + p.StandardOutput.ReadToEnd()).Trim();
+                            if (!string.IsNullOrEmpty(err))
+                                Logger.Warn($"SetUserFTA ({extensionOrProtocol} -> {progId}): {err}");
+                        }
+                    }
                 }
             }
             catch { }

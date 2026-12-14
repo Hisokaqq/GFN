@@ -924,7 +924,7 @@ namespace OpenGFN.Tests
         }
 
         [Fact]
-        public void SilentAppInstaller_FindsNestedWaterfoxAndSetsBrowserEnv()
+        public void SilentAppInstaller_FindsNestedWaterfox_UsesOsintCommand_AndClearsBrokenBrowserEnv()
         {
             string baseDir = Path.Combine(_tempRoot, "GFNUnchained_Browser");
             string nestedWaterfox = Path.Combine(baseDir, "PortableApps", "Waterfox", "App", "waterfox.exe");
@@ -933,12 +933,18 @@ namespace OpenGFN.Tests
 
             string found = SilentAppInstaller.FindPortableBinary(Path.Combine(baseDir, "PortableApps", "Waterfox"), "waterfox.exe");
             Assert.Equal(nestedWaterfox, found);
+            Assert.Equal($"\"{nestedWaterfox}\" -osint -url \"%1\"", SilentAppInstaller.BuildWaterfoxOpenCommand(nestedWaterfox));
+
+            Assert.True(SilentAppInstaller.IsWaterfoxProgId("WaterfoxURL-6F940AC27A98DD61"));
+            Assert.True(SilentAppInstaller.IsWaterfoxProgId(SilentAppInstaller.WaterfoxProgId));
+            Assert.False(SilentAppInstaller.IsWaterfoxProgId("MSEdgeHTM"));
 
             string prevBrowser = Environment.GetEnvironmentVariable("BROWSER");
             try
             {
-                Assert.True(SilentAppInstaller.SetWaterfoxAsDefaultBrowser(baseDir));
-                Assert.Equal(nestedWaterfox, Environment.GetEnvironmentVariable("BROWSER"));
+                Environment.SetEnvironmentVariable("BROWSER", nestedWaterfox);
+                Assert.Equal(DefaultBrowserResult.AppliedSilently, SilentAppInstaller.SetWaterfoxAsDefaultBrowser(baseDir));
+                Assert.Null(Environment.GetEnvironmentVariable("BROWSER"));
             }
             finally
             {
