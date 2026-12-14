@@ -1956,6 +1956,7 @@ namespace OpenGFN.Desktop
                 Settings.Current.GeminiApiKey = _txtGeminiApiKey.Text.Trim();
                 Settings.Save();
                 GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey, _baseDirectory);
+                VmContextManager.SyncAntigravityContext(_baseDirectory, Settings.Current);
                 SilentAppInstaller.RemoveBrokenBrowserEnvVar(broadcast: false);
                 RefreshGeminiUiState();
                 _lblGeminiStatus.Text = string.IsNullOrWhiteSpace(Settings.Current.GeminiApiKey)
@@ -2097,6 +2098,7 @@ namespace OpenGFN.Desktop
                 Settings.Current.GeminiApiKey = _txtGeminiApiKey.Text.Trim();
                 Settings.Save();
                 GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey, _baseDirectory);
+                VmContextManager.SyncAntigravityContext(_baseDirectory, Settings.Current);
                 SilentAppInstaller.RemoveBrokenBrowserEnvVar(broadcast: false);
 
                 string agyPath = GeminiPersistenceManager.FindAntigravityCliExe(_baseDirectory);

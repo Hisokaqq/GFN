@@ -379,10 +379,7 @@ namespace OpenGFN.AI
                                 ["name"] = "gfn-unchained-desktop-mcp",
                                 ["version"] = "1.0.0"
                             },
-                            ["instructions"] =
-                                "GFN Unchained local PC & Windows Desktop GUI automation server. " +
-                                "Prefer get_ui_tree before clicking; if a window is custom-rendered or sparse, get_ui_tree automatically runs Tier 1 Screen OCR and Tier 2 Vision fallback. " +
-                                "Use screen_ocr or vision_inspect explicitly whenever visual coordinates are needed."
+                            ["instructions"] = VmContextManager.BuildLocalAiContextBlock(_baseDirectory)
                         }
                     }).ConfigureAwait(false);
                     return;
@@ -521,6 +518,22 @@ namespace OpenGFN.AI
                         ["path"] = Prop("string", "Directory path to list.")
                     },
                     "path"));
+
+                tools.Add(ToolSchema(
+                    "list_installed_apps",
+                    "List portable and system apps installed on this GeForce NOW VM (Waterfox, Explorer++, Notepad++, Steam, pwsh.exe, Cherry Studio, agy.exe, etc.) with exact paths.",
+                    new Dictionary<string, object>()));
+
+                tools.Add(ToolSchema(
+                    "launch_app",
+                    "Instantly launch an installed portable or system app detached (e.g. app='waterfox' with url='https://www.nexusmods.com/liesofp', or 'steam', 'explorer++', 'notepad++', 'agy'). Prefer this over run_command for opening browsers or GUI apps.",
+                    new Dictionary<string, object>
+                    {
+                        ["app"] = Prop("string", "App name or alias (e.g. 'waterfox', 'browser', 'steam', 'explorer++', 'notepad++') or full .exe path."),
+                        ["url"] = Prop("string", "Optional URL to open (e.g. when launching Waterfox)."),
+                        ["arguments"] = Prop("string", "Optional extra CLI arguments.")
+                    },
+                    "app"));
 
                 tools.Add(ToolSchema(
                     "run_command",
@@ -673,7 +686,8 @@ namespace OpenGFN.AI
                     return new McpToolCallResult { Text = await RunFetchUrlAsync(MiniJson.GetString(args, "url"), ct).ConfigureAwait(false) };
 
                 // PC tools
-                if (name == "read_file" || name == "write_file" || name == "list_directory" || name == "run_command")
+                if (name == "read_file" || name == "write_file" || name == "list_directory" ||
+                    name == "list_installed_apps" || name == "launch_app" || name == "run_command")
                 {
                     if (!pcToolsEnabled)
                         return ErrorResult("Local PC tools are disabled in GFN Unchained Control Hub -> Local AI.");
@@ -683,6 +697,63 @@ namespace OpenGFN.AI
 
                     if (name == "list_directory")
                         return new McpToolCallResult { Text = RunListDirectory(MiniJson.GetString(args, "path")) };
+
+                    if (name == "list_installed_apps")
+                    {
+                        Dictionary<string, string> apps = VmContextManager.DiscoverInstalledApps(_baseDirectory);
+                        var list = apps.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                            .Select(kv => (object)new Dictionary<string, object> { ["name"] = kv.Key, ["path"] = kv.Value })
+                            .ToList();
+                        return new McpToolCallResult
+                        {
+                            Text = MiniJson.Serialize(new Dictionary<string, object>
+                            {
+                                ["workspace"] = _baseDirectory,
+                                ["count"] = list.Count,
+                                ["apps"] = list
+                            })
+                        };
+                    }
+
+                    if (name == "launch_app")
+                    {
+                        string appQuery = MiniJson.GetString(args, "app");
+                        string url = MiniJson.GetString(args, "url");
+                        string extraArgs = MiniJson.GetString(args, "arguments");
+                        string exePath = VmContextManager.ResolveAppExecutable(_baseDirectory, appQuery);
+                        if (string.IsNullOrEmpty(exePath))
+                            return ErrorResult($"App '{appQuery}' not found. Call list_installed_apps to see available portable apps on this VM.");
+
+                        McpToolCallResult gate = CheckConfirmation(
+                            name,
+                            $"Launch {Path.GetFileNameWithoutExtension(exePath)}",
+                            $"Executable: {exePath}" + (string.IsNullOrWhiteSpace(url) ? string.Empty : $"\nURL: {url}"),
+                            fullAutoEnabled);
+                        if (gate != null) return gate;
+
+                        ProcessStartInfo launchPsi = VmContextManager.BuildLaunchAppStartInfo(exePath, url, extraArgs);
+                        int pid = 0;
+                        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                        {
+                            using (Process p = SteamDetach.StartClean(launchPsi))
+                            {
+                                if (p == null)
+                                    return ErrorResult($"Failed to launch '{exePath}'.");
+                                pid = p.Id;
+                            }
+                        }
+
+                        return new McpToolCallResult
+                        {
+                            Text = MiniJson.Serialize(new Dictionary<string, object>
+                            {
+                                ["ok"] = true,
+                                ["launched"] = exePath,
+                                ["arguments"] = launchPsi.Arguments,
+                                ["pid"] = pid
+                            })
+                        };
+                    }
 
                     if (name == "write_file")
                     {
@@ -1297,8 +1368,13 @@ namespace OpenGFN.AI
                     }
                 }
 
-                string stdout = await stdoutTask.ConfigureAwait(false);
-                string stderr = await stderrTask.ConfigureAwait(false);
+                // Drain stdout/stderr with a short cap after exit so detached GUI children inheriting handles never stall for 45s.
+                string stdout = await Task.WhenAny(stdoutTask, Task.Delay(1000)).ConfigureAwait(false) == stdoutTask
+                    ? await stdoutTask.ConfigureAwait(false)
+                    : string.Empty;
+                string stderr = await Task.WhenAny(stderrTask, Task.Delay(1000)).ConfigureAwait(false) == stderrTask
+                    ? await stderrTask.ConfigureAwait(false)
+                    : string.Empty;
                 int exitCode = proc.HasExited ? proc.ExitCode : -1;
 
                 var sb = new StringBuilder();

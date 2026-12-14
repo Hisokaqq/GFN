@@ -459,6 +459,7 @@ namespace OpenGFN.AI
 
             SaveConfigObject(baseDirectory, config);
             CherryStudioConfigurator.WritePresetFiles(baseDirectory, s);
+            VmContextManager.SyncAntigravityContext(baseDirectory, s);
             if (!CherryStudioConfigurator.IsChatAppRunning())
             {
                 CherryStudioConfigurator.ApplyDatabaseConfiguration(baseDirectory, s);

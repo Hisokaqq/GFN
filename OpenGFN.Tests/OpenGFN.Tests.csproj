@@ -22,6 +22,7 @@
     <Compile Include="..\OpenGFN\AI\LocalAiManager.cs" Link="Linked\LocalAiManager.cs" />
     <Compile Include="..\OpenGFN\AI\CherryStudioConfigurator.cs" Link="Linked\CherryStudioConfigurator.cs" />
     <Compile Include="..\OpenGFN\AI\DesktopAutomationEngine.cs" Link="Linked\DesktopAutomationEngine.cs" />
+    <Compile Include="..\OpenGFN\AI\VmContextManager.cs" Link="Linked\VmContextManager.cs" />
     <Compile Include="..\OpenGFN\AI\LocalAiMcpServer.cs" Link="Linked\LocalAiMcpServer.cs" />
     <Compile Include="..\OpenGFN\Core\Logger.cs" Link="Linked\Logger.cs" />
     <Compile Include="..\OpenGFN\Core\BootProfiler.cs" Link="Linked\BootProfiler.cs" />

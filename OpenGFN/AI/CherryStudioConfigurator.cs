@@ -306,7 +306,12 @@ namespace OpenGFN.AI
             string modelPath = LocalAiManager.ResolveModelPath(baseDirectory, s.LocalAiModelPath, s.LocalAiModelUrl);
             string modelAlias = LocalAiManager.DeriveModelAlias(modelPath);
             string uniqueModelId = BuildUniqueModelId(modelAlias);
-            string systemPrompt = s.LocalAiSystemPrompt ?? LocalAiManager.DefaultSystemPrompt;
+            string basePrompt = s.LocalAiSystemPrompt ?? LocalAiManager.DefaultSystemPrompt;
+            string systemPrompt = basePrompt.IndexOf(VmContextManager.LocalAiContextHeader, StringComparison.OrdinalIgnoreCase) >= 0
+                ? basePrompt
+                : (string.IsNullOrWhiteSpace(basePrompt)
+                    ? VmContextManager.BuildLocalAiContextBlock(baseDirectory, s)
+                    : basePrompt.TrimEnd() + "\n\n" + VmContextManager.BuildLocalAiContextBlock(baseDirectory, s));
             long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
             string endpointConfigsJson = MiniJson.Serialize(new Dictionary<string, object>

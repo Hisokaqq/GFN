@@ -1628,7 +1628,10 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
 
                 string prompt = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
                     verifyDb, "SELECT prompt FROM assistant WHERE id='asst-1';");
-                Assert.Equal("Unrestricted direct assistant prompt.", prompt);
+                Assert.Contains("Unrestricted direct assistant prompt.", prompt);
+                Assert.Contains(VmContextManager.LocalAiContextHeader, prompt);
+                Assert.Contains(VmContextManager.RepoUrl, prompt);
+                Assert.Contains("launch_app", prompt);
 
                 string asstSettings = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
                     verifyDb, "SELECT settings FROM assistant WHERE id='asst-1';");
@@ -1919,6 +1922,33 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
                             CancellationToken.None);
                         Assert.False(searchRes.IsError);
                         Assert.Contains("GPU Spec", searchRes.Text);
+
+                        // 8. list_installed_apps & launch_app resolve portable Waterfox + URL cleanly
+                        string fakeWf = Path.Combine(baseDir, "PortableApps", "Waterfox", "waterfox.exe");
+                        Directory.CreateDirectory(Path.GetDirectoryName(fakeWf));
+                        File.WriteAllText(fakeWf, "wf");
+
+                        DesktopAutomationEngine.ResetEmergencyStop();
+                        McpToolCallResult appsRes = await mcp.ExecuteToolAsync(
+                            "list_installed_apps",
+                            new Dictionary<string, object>(),
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: false,
+                            CancellationToken.None);
+                        Assert.False(appsRes.IsError);
+                        Assert.Contains("Waterfox", appsRes.Text);
+
+                        McpToolCallResult launchRes = await mcp.ExecuteToolAsync(
+                            "launch_app",
+                            new Dictionary<string, object> { ["app"] = "waterfox", ["url"] = "https://www.nexusmods.com/liesofp" },
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: true,
+                            CancellationToken.None);
+                        Assert.False(launchRes.IsError);
+                        Assert.Contains("waterfox.exe", launchRes.Text);
+                        Assert.Contains("nexusmods.com/liesofp", launchRes.Text);
                     }
                 }
             }
@@ -1929,6 +1959,67 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
                 DesktopAutomationEngine.VisionHandlerOverride = null;
                 DesktopAutomationEngine.ResetEmergencyStop();
             }
+        }
+
+        [Fact]
+        public void VmContextManager_SyncsCompactNoBomAntigravityContext_PreservesUserNotes_AndResolvesPortableApps()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_VmContext");
+            string wfExe = Path.Combine(baseDir, "PortableApps", "Waterfox", "waterfox.exe");
+            string npExe = Path.Combine(baseDir, "PortableApps", "Notepad++", "notepad++.exe");
+            string pwshExe = Path.Combine(baseDir, "SilentApps", "Powershell", "pwsh.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(wfExe));
+            Directory.CreateDirectory(Path.GetDirectoryName(npExe));
+            Directory.CreateDirectory(Path.GetDirectoryName(pwshExe));
+            File.WriteAllText(wfExe, "wf");
+            File.WriteAllText(npExe, "np");
+            File.WriteAllText(pwshExe, "pwsh");
+
+            // Pre-seed custom user instruction in GEMINI.md to ensure sync preserves it
+            string geminiMd = VmContextManager.GetGeminiMdPath(baseDir);
+            Directory.CreateDirectory(Path.GetDirectoryName(geminiMd));
+            File.WriteAllText(geminiMd, "# My Personal Notes\nAlways answer concisely.\n", new UTF8Encoding(false));
+
+            var settings = new Settings { LocalAiPort = 8080, LocalAiMcpPort = 8095 };
+            VmContextManager.SyncAntigravityContext(baseDir, settings);
+
+            // Verify GEMINI.md is UTF-8 without BOM, preserves user notes, stays compact, and includes VM + project + app paths
+            byte[] mdBytes = File.ReadAllBytes(geminiMd);
+            Assert.False(mdBytes.Length >= 3 && mdBytes[0] == 0xEF && mdBytes[1] == 0xBB && mdBytes[2] == 0xBF, "GEMINI.md must not have UTF-8 BOM");
+            string mdText = Encoding.UTF8.GetString(mdBytes);
+            Assert.Contains("My Personal Notes", mdText);
+            Assert.Contains(VmContextManager.RepoUrl, mdText);
+            Assert.Contains("GeForce NOW", mdText);
+            Assert.Contains("Waterfox", mdText);
+            Assert.Contains("Notepad++", mdText);
+            Assert.True(mdText.Length < 2500, $"Antigravity context should stay compact (actual {mdText.Length} chars)");
+
+            // Verify second sync updates in-place without duplicating managed block
+            VmContextManager.SyncAntigravityContext(baseDir, settings);
+            string mdAfterSecondSync = File.ReadAllText(geminiMd);
+            Assert.Equal(1, mdAfterSecondSync.Split(new[] { VmContextManager.ManagedBlockStart }, StringSplitOptions.None).Length - 1);
+
+            // Verify global always_on rule file exists without BOM
+            string rulePath = VmContextManager.GetAntigravityGlobalRulePath(baseDir);
+            Assert.True(File.Exists(rulePath));
+            byte[] ruleBytes = File.ReadAllBytes(rulePath);
+            Assert.True(ruleBytes[0] == (byte)'-', "Global rule must start cleanly with YAML frontmatter (no BOM)");
+            string ruleText = Encoding.UTF8.GetString(ruleBytes);
+            Assert.Contains("trigger: always_on", ruleText);
+            Assert.Contains(VmContextManager.RepoUrl, ruleText);
+
+            // Verify app resolver aliases
+            Assert.Equal(wfExe, VmContextManager.ResolveAppExecutable(baseDir, "browser"));
+            Assert.Equal(wfExe, VmContextManager.ResolveAppExecutable(baseDir, "waterfox"));
+            Assert.Equal(npExe, VmContextManager.ResolveAppExecutable(baseDir, "notepad++"));
+            Assert.Equal(pwshExe, VmContextManager.ResolveAppExecutable(baseDir, "pwsh"));
+
+            // Verify Local AI compact context block
+            string localBlock = VmContextManager.BuildLocalAiContextBlock(baseDir, settings);
+            Assert.Contains(VmContextManager.LocalAiContextHeader, localBlock);
+            Assert.Contains("launch_app", localBlock);
+            Assert.Contains("Waterfox", localBlock);
+            Assert.True(localBlock.Length < 1800, $"Local AI context should stay compact (actual {localBlock.Length} chars)");
         }
 
         private static int GetFreeLoopbackPortForTest()

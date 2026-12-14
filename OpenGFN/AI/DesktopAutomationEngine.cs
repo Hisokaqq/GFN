@@ -326,6 +326,7 @@ namespace OpenGFN.AI
                 case "vision_inspect":
                 case "read_file":
                 case "list_directory":
+                case "list_installed_apps":
                 case "web_search":
                 case "fetch_url":
                     return false;

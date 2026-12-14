@@ -305,6 +305,9 @@ namespace OpenGFN
 
                 await Task.WhenAll(gameSavesTask, desktopShellTask, desktopAppsTask, silentAppsTask);
 
+                // 5a. Sync compact live GFN VM & project context for Antigravity (~/.gemini/GEMINI.md + global rule)
+                VmContextManager.SyncAntigravityContext(baseDir, Settings.Current);
+
                 // 5b. Wait briefly for initial registry restore and Explorer taskbar so Open-Shell
                 // and Waterfox default browser / file associations apply cleanly without getting overwritten.
                 await BootProfiler.TimeStageAsync("Open-Shell & Default Browser Setup", async () =>
