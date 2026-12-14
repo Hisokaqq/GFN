@@ -1068,6 +1068,124 @@ namespace OpenGFN.Tests
             }
         }
 
+        [Fact]
+        public void SystemMonitor_CalculateCpuUsagePercent_ComputesAccurateDeltaAndClamps()
+        {
+            // kernel includes idle: dIdle=600, dKernel=800, dUser=200 => dTotal=1000, dBusy=400 => 40.0%
+            double pct = SystemMonitor.CalculateCpuUsagePercent(
+                prevIdle: 1000, prevKernel: 2000, prevUser: 500,
+                currIdle: 1600, currKernel: 2800, currUser: 700);
+            Assert.Equal(40.0, pct, 2);
+
+            // Full idle => 0%
+            Assert.Equal(0.0, SystemMonitor.CalculateCpuUsagePercent(100, 100, 0, 500, 500, 0), 2);
+
+            // Full busy => 100%
+            Assert.Equal(100.0, SystemMonitor.CalculateCpuUsagePercent(100, 100, 0, 100, 300, 200), 2);
+
+            // Zero delta or counter wrap => 0% safely
+            Assert.Equal(0.0, SystemMonitor.CalculateCpuUsagePercent(500, 500, 500, 500, 500, 500), 2);
+            Assert.Equal(0.0, SystemMonitor.CalculateCpuUsagePercent(500, 500, 500, 400, 500, 500), 2);
+        }
+
+        [Fact]
+        public void SystemMonitor_TryParseNvidiaSmiCsv_ParsesSingleMultiGpuAndNaFields()
+        {
+            // Multi-GPU output: should pick the GPU with the largest total VRAM
+            string multiCsv =
+                "NVIDIA T4, 12, 1024, 16384\n" +
+                "NVIDIA GeForce RTX 4080, 67, 6144, 24576\n";
+            Assert.True(SystemMonitor.TryParseNvidiaSmiCsv(multiCsv, out GpuMetrics gpu));
+            Assert.Equal("NVIDIA GeForce RTX 4080", gpu.Name);
+            Assert.True(gpu.HasUsage);
+            Assert.Equal(67.0, gpu.UsagePercent, 1);
+            Assert.Equal(6144UL * 1024UL * 1024UL, gpu.VramUsedBytes);
+            Assert.Equal(24576UL * 1024UL * 1024UL, gpu.VramTotalBytes);
+            Assert.Equal("6.0 / 24.0 GB", SystemMonitor.FormatVramPair(gpu.VramUsedBytes, gpu.VramTotalBytes));
+            Assert.Equal(25.0, gpu.VramUsagePercent, 1);
+
+            // vGPU with [Not Supported] utilization still reports name and VRAM
+            string naCsv = "NVIDIA L40G, [Not Supported], 4096, 24576";
+            Assert.True(SystemMonitor.TryParseNvidiaSmiCsv(naCsv, out GpuMetrics naGpu));
+            Assert.Equal("NVIDIA L40G", naGpu.Name);
+            Assert.False(naGpu.HasUsage);
+            Assert.Equal("4.0 / 24.0 GB", SystemMonitor.FormatVramPair(naGpu.VramUsedBytes, naGpu.VramTotalBytes));
+
+            Assert.False(SystemMonitor.TryParseNvidiaSmiCsv("   \n", out _));
+        }
+
+        [Fact]
+        public void SystemMonitor_AggregateAndSelectTopProcesses_GroupsByNameAndSortsByCpuThenRam()
+        {
+            var raw = new List<ProcessResourceInfo>
+            {
+                new ProcessResourceInfo { Pid = 1, Name = "waterfox", CpuPercent = 2.5, MemoryBytes = 400L * 1024 * 1024 },
+                new ProcessResourceInfo { Pid = 2, Name = "waterfox", CpuPercent = 1.5, MemoryBytes = 600L * 1024 * 1024 },
+                new ProcessResourceInfo { Pid = 3, Name = "cs2", CpuPercent = 38.2, MemoryBytes = 3200L * 1024 * 1024 },
+                new ProcessResourceInfo { Pid = 4, Name = "steam", CpuPercent = 0.0, MemoryBytes = 500L * 1024 * 1024 },
+                new ProcessResourceInfo { Pid = 5, Name = "notepad++", CpuPercent = 0.0, MemoryBytes = 40L * 1024 * 1024 }
+            };
+
+            List<ProcessResourceInfo> top = SystemMonitor.AggregateAndSelectTopProcesses(raw, maxCount: 3);
+            Assert.Equal(3, top.Count);
+            Assert.Equal("cs2", top[0].DisplayName);
+            Assert.Equal("waterfox (2)", top[1].DisplayName);
+            Assert.Equal(4.0, top[1].CpuPercent, 1);
+            Assert.Equal(1000L * 1024 * 1024, top[1].MemoryBytes);
+            Assert.Equal("steam", top[2].DisplayName);
+        }
+
+        [Fact]
+        public void SystemMonitor_FormatSpecsSummary_AndLifecycleDisposeCleanly()
+        {
+            var snapshot = new SystemSpecsSnapshot
+            {
+                OsDescription = "Windows 11 Pro (23H2, Build 22631)",
+                CpuName = "AMD Ryzen Threadripper PRO 5975WX",
+                PhysicalCores = 8,
+                LogicalThreads = 16,
+                CpuUsagePercent = 21.4,
+                Gpu = new GpuMetrics
+                {
+                    Name = "NVIDIA GeForce RTX 4080",
+                    HasUsage = true,
+                    UsagePercent = 54.0,
+                    VramUsedBytes = 8UL * 1024 * 1024 * 1024,
+                    VramTotalBytes = 24UL * 1024 * 1024 * 1024,
+                    Source = "NVML"
+                },
+                RamUsedBytes = 12UL * 1024 * 1024 * 1024,
+                RamTotalBytes = 32UL * 1024 * 1024 * 1024,
+                RamUsagePercent = 37.5,
+                WorkspaceDriveSummary = "Drive I: 492.7 GB free / 500.0 GB",
+                TopProcesses = new List<ProcessResourceInfo>
+                {
+                    new ProcessResourceInfo { Name = "cs2", CpuPercent = 34.5, MemoryBytes = 4L * 1024 * 1024 * 1024 }
+                }
+            };
+
+            string summary = SystemMonitor.FormatSpecsSummary(snapshot);
+            Assert.Contains("GFN Unchained — System Specs", summary);
+            Assert.Contains("AMD Ryzen Threadripper PRO 5975WX (8C / 16T) — 21.4%", summary);
+            Assert.Contains("NVIDIA GeForce RTX 4080 — 54%", summary);
+            Assert.Contains("VRAM  : 8.0 / 24.0 GB (33%)", summary);
+            Assert.Contains("RAM   : 12.0 / 32.0 GB (38%)", summary);
+            Assert.Contains("cs2 (34.5%, 4.00 GB)", summary);
+
+            // Live cross-platform capture + idempotent dispose never throws
+            using (var monitor = new SystemMonitor())
+            {
+                monitor.PrimeBaselines();
+                SystemSpecsSnapshot live = monitor.CaptureSnapshot(_tempRoot, maxProcesses: 5);
+                Assert.NotNull(live);
+                Assert.True(live.LogicalThreads >= 1);
+                Assert.NotNull(live.Gpu);
+                Assert.NotNull(live.TopProcesses);
+                monitor.Dispose();
+                monitor.Dispose();
+            }
+        }
+
         private sealed class FakeGoogleDriveHandler : HttpMessageHandler
         {
             private readonly Dictionary<string, FakeDriveRecord> _items = new Dictionary<string, FakeDriveRecord>();

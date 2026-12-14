@@ -20,6 +20,7 @@
   <ItemGroup>
     <Compile Include="..\OpenGFN\Core\Logger.cs" Link="Linked\Logger.cs" />
     <Compile Include="..\OpenGFN\Core\BootProfiler.cs" Link="Linked\BootProfiler.cs" />
+    <Compile Include="..\OpenGFN\Core\SystemMonitor.cs" Link="Linked\SystemMonitor.cs" />
     <Compile Include="..\OpenGFN\Core\Settings.cs" Link="Linked\Settings.cs" />
     <Compile Include="..\OpenGFN\Core\NativeMethods.cs" Link="Linked\NativeMethods.cs" />
     <Compile Include="..\OpenGFN\Steam\SteamDetach.cs" Link="Linked\SteamDetach.cs" />

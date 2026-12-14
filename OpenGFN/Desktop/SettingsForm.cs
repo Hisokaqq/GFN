@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using OpenGFN.Cloud;
 using OpenGFN.Core;
@@ -73,11 +75,37 @@ namespace OpenGFN.Desktop
         private Label _lblGeminiJunctionStatus;
         private readonly CancellationTokenSource _formCts = new CancellationTokenSource();
 
+        // Live System Specs & Resource Monitor
+        private readonly SystemMonitor _systemMonitor = new SystemMonitor();
+        private readonly ToolTip _toolTip = new ToolTip();
+        private System.Windows.Forms.Timer _monitorTimer;
+        private System.Windows.Forms.Timer _copyFeedbackTimer;
+        private int _activePageIndex;
+        private int _monitorRefreshInFlight;
+        private SystemSpecsSnapshot _lastMonitorSnapshot;
+
+        private Label _lblTelemetry;
+        private Label _lblCpuPct;
+        private Label _lblCpuName;
+        private Label _lblCpuCores;
+        private DarkProgressBar _barCpu;
+        private Label _lblGpuPct;
+        private Label _lblGpuName;
+        private DarkProgressBar _barGpu;
+        private Label _lblVram;
+        private DarkProgressBar _barVram;
+        private Label _lblRamPct;
+        private Label _lblRamUsage;
+        private Label _lblRamFree;
+        private DarkProgressBar _barRam;
+        private TopProcessesView _topProcessesView;
+        private Button _btnCopySpecs;
+
         public SettingsForm(string baseDirectory)
         {
             _baseDirectory = baseDirectory;
             Text = "GFN Unchained Hub";
-            Size = new Size(800, 580);
+            Size = new Size(800, 660);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = BgDark;
             ForeColor = Color.WhiteSmoke;
@@ -105,7 +133,7 @@ namespace OpenGFN.Desktop
             var sidebar = new Panel
             {
                 Location = new Point(0, 75),
-                Size = new Size(200, 466),
+                Size = new Size(200, 546),
                 BackColor = SidebarBg
             };
 
@@ -113,7 +141,7 @@ namespace OpenGFN.Desktop
             var contentHost = new Panel
             {
                 Location = new Point(200, 75),
-                Size = new Size(584, 410),
+                Size = new Size(584, 490),
                 BackColor = BgDark
             };
 
@@ -136,7 +164,7 @@ namespace OpenGFN.Desktop
 
             string[] navLabels =
             {
-                "⚡  Quick Actions",
+                "⚡  Overview",
                 "🎮  Engine && Gaming",
                 "🎨  Wallpaper Studio",
                 "🚀  Startup && Apps",
@@ -170,7 +198,7 @@ namespace OpenGFN.Desktop
                 Text = "GFN UNCHAINED\ngithub.com/Hisokaqq/GFN",
                 Font = new Font("Segoe UI", 8f),
                 ForeColor = TextMuted,
-                Location = new Point(16, 412),
+                Location = new Point(16, 492),
                 AutoSize = true
             };
             sidebar.Controls.Add(lblFooterBrand);
@@ -178,7 +206,7 @@ namespace OpenGFN.Desktop
             // Bottom Save bar
             var footerBar = new Panel
             {
-                Location = new Point(200, 485),
+                Location = new Point(200, 565),
                 Size = new Size(584, 56),
                 BackColor = SidebarBg
             };
@@ -203,9 +231,35 @@ namespace OpenGFN.Desktop
             footerBar.Controls.Add(btnSave);
 
             Controls.AddRange(new Control[] { topStripe, header, sidebar, contentHost, footerBar });
+
+            _monitorTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+            _monitorTimer.Tick += (s, e) => TriggerMonitorRefresh(primeFirst: false);
+
+            _copyFeedbackTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+            _copyFeedbackTimer.Tick += (s, e) =>
+            {
+                _copyFeedbackTimer.Stop();
+                if (_btnCopySpecs != null && !_btnCopySpecs.IsDisposed)
+                {
+                    _btnCopySpecs.Text = "📋 Copy Specs";
+                    _btnCopySpecs.ForeColor = Color.WhiteSmoke;
+                }
+            };
+
+            Shown += (s, e) =>
+            {
+                UpdateMonitorTimerState();
+                TriggerMonitorRefresh(primeFirst: true);
+            };
+            VisibleChanged += (s, e) => UpdateMonitorTimerState();
+            Resize += (s, e) => UpdateMonitorTimerState();
             FormClosed += (s, e) =>
             {
+                try { _monitorTimer?.Stop(); _monitorTimer?.Dispose(); } catch { }
+                try { _copyFeedbackTimer?.Stop(); _copyFeedbackTimer?.Dispose(); } catch { }
                 try { _formCts.Cancel(); } catch { }
+                try { _systemMonitor.Dispose(); } catch { }
+                try { _toolTip.Dispose(); } catch { }
                 _formCts.Dispose();
             };
             SelectPage(0);
@@ -238,38 +292,45 @@ namespace OpenGFN.Desktop
                 AutoSize = true
             };
 
-            var lblTelemetry = new Label
+            _lblTelemetry = new Label
             {
                 Text = BuildTelemetrySummary(),
                 Font = new Font("Consolas", 8.8f),
                 ForeColor = TextMuted,
                 TextAlign = ContentAlignment.TopRight,
                 Location = new Point(440, 16),
-                Size = new Size(330, 44)
+                Size = new Size(330, 44),
+                UseMnemonic = false
             };
 
-            header.Controls.AddRange(new Control[] { lblTitle, lblSub, lblTelemetry });
+            header.Controls.AddRange(new Control[] { lblTitle, lblSub, _lblTelemetry });
             return header;
         }
 
-        private string BuildTelemetrySummary()
+        private string BuildTelemetrySummary(string cachedDriveSummary = null)
         {
-            string driveInfoText = "I:\\ Storage: Ephemeral Mode";
-            try
+            string driveInfoText = !string.IsNullOrWhiteSpace(cachedDriveSummary)
+                ? cachedDriveSummary
+                : "I:\\ Storage: Ephemeral Mode";
+
+            if (string.IsNullOrWhiteSpace(cachedDriveSummary))
             {
-                string root = Path.GetPathRoot(_baseDirectory);
-                if (!string.IsNullOrEmpty(root))
+                try
                 {
-                    var di = new DriveInfo(root);
-                    if (di.IsReady)
+                    string root = Path.GetPathRoot(_baseDirectory);
+                    if (!string.IsNullOrEmpty(root))
                     {
-                        double freeGb = di.AvailableFreeSpace / (1024.0 * 1024 * 1024);
-                        double totalGb = di.TotalSize / (1024.0 * 1024 * 1024);
-                        driveInfoText = $"Drive {di.Name.TrimEnd('\\')}  {freeGb:F1} GB free / {totalGb:F1} GB";
+                        var di = new DriveInfo(root);
+                        if (di.IsReady)
+                        {
+                            double freeGb = di.AvailableFreeSpace / (1024.0 * 1024 * 1024);
+                            double totalGb = di.TotalSize / (1024.0 * 1024 * 1024);
+                            driveInfoText = $"Drive {di.Name.TrimEnd('\\')}  {freeGb:F1} GB free / {totalGb:F1} GB";
+                        }
                     }
                 }
+                catch { }
             }
-            catch { }
 
             TimeSpan uptime = TimeSpan.FromMilliseconds(Environment.TickCount & int.MaxValue);
             return $"{driveInfoText}\nCPU Threads: {Environment.ProcessorCount}  •  Up: {(int)uptime.TotalMinutes}m";
@@ -279,18 +340,199 @@ namespace OpenGFN.Desktop
         {
             var page = new Panel();
 
-            var lblSec1 = CreateSectionLabel("Quick Session Actions", new Point(20, 16));
+            // --- Live System Specs & Resource Monitor ---
+            var lblSpecsHeader = CreateSectionLabel("System Specs && Resource Monitor", new Point(18, 9));
 
-            var btnFolder = CreateCardButton("📂  Open Unchained Folder", new Point(20, 48), new Size(260, 44));
+            _btnCopySpecs = CreateCardButton("📋 Copy Specs", new Point(452, 6), new Size(114, 26));
+            _btnCopySpecs.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _btnCopySpecs.Cursor = Cursors.Hand;
+            _btnCopySpecs.Click += async (s, e) => await CopySpecsToClipboardAsync();
+
+            // CPU Card (178 x 98)
+            var cpuCard = CreateMetricCard(new Point(18, 38), new Size(178, 98));
+            var lblCpuTitle = new Label
+            {
+                Text = "CPU",
+                Location = new Point(10, 8),
+                Size = new Size(68, 16),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = Emerald
+            };
+            _lblCpuPct = new Label
+            {
+                Text = "--%",
+                Location = new Point(82, 6),
+                Size = new Size(86, 18),
+                Font = new Font("Consolas", 10f, FontStyle.Bold),
+                ForeColor = Color.White,
+                TextAlign = ContentAlignment.TopRight,
+                UseMnemonic = false
+            };
+            _lblCpuName = new Label
+            {
+                Text = "Detecting CPU...",
+                Location = new Point(10, 27),
+                Size = new Size(158, 16),
+                Font = new Font("Segoe UI", 8f),
+                ForeColor = Color.WhiteSmoke,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            _lblCpuCores = new Label
+            {
+                Text = $"{Environment.ProcessorCount} Threads",
+                Location = new Point(10, 46),
+                Size = new Size(158, 15),
+                Font = new Font("Segoe UI", 7.8f),
+                ForeColor = TextMuted,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            _barCpu = new DarkProgressBar
+            {
+                Location = new Point(10, 72),
+                Size = new Size(158, 10)
+            };
+            cpuCard.Controls.AddRange(new Control[] { lblCpuTitle, _lblCpuPct, _lblCpuName, _lblCpuCores, _barCpu });
+
+            // GPU & VRAM Card (178 x 98)
+            var gpuCard = CreateMetricCard(new Point(203, 38), new Size(178, 98));
+            var lblGpuTitle = new Label
+            {
+                Text = "GPU && VRAM",
+                Location = new Point(10, 8),
+                Size = new Size(92, 16),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = Emerald
+            };
+            _lblGpuPct = new Label
+            {
+                Text = "--%",
+                Location = new Point(104, 6),
+                Size = new Size(64, 18),
+                Font = new Font("Consolas", 10f, FontStyle.Bold),
+                ForeColor = Color.White,
+                TextAlign = ContentAlignment.TopRight,
+                UseMnemonic = false
+            };
+            _lblGpuName = new Label
+            {
+                Text = "Detecting GPU...",
+                Location = new Point(10, 26),
+                Size = new Size(158, 15),
+                Font = new Font("Segoe UI", 8f),
+                ForeColor = Color.WhiteSmoke,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            _barGpu = new DarkProgressBar
+            {
+                Location = new Point(10, 45),
+                Size = new Size(158, 7)
+            };
+            _lblVram = new Label
+            {
+                Text = "VRAM: -- / -- GB",
+                Location = new Point(10, 58),
+                Size = new Size(158, 15),
+                Font = new Font("Segoe UI", 7.8f),
+                ForeColor = TextMuted,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            _barVram = new DarkProgressBar
+            {
+                Location = new Point(10, 76),
+                Size = new Size(158, 7)
+            };
+            gpuCard.Controls.AddRange(new Control[] { lblGpuTitle, _lblGpuPct, _lblGpuName, _barGpu, _lblVram, _barVram });
+
+            // RAM Card (178 x 98)
+            var ramCard = CreateMetricCard(new Point(388, 38), new Size(178, 98));
+            var lblRamTitle = new Label
+            {
+                Text = "RAM",
+                Location = new Point(10, 8),
+                Size = new Size(68, 16),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = Emerald
+            };
+            _lblRamPct = new Label
+            {
+                Text = "--%",
+                Location = new Point(82, 6),
+                Size = new Size(86, 18),
+                Font = new Font("Consolas", 10f, FontStyle.Bold),
+                ForeColor = Color.White,
+                TextAlign = ContentAlignment.TopRight,
+                UseMnemonic = false
+            };
+            _lblRamUsage = new Label
+            {
+                Text = "-- / -- GB",
+                Location = new Point(10, 27),
+                Size = new Size(158, 16),
+                Font = new Font("Segoe UI", 8.3f, FontStyle.Bold),
+                ForeColor = Color.WhiteSmoke,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            _lblRamFree = new Label
+            {
+                Text = "Sampling memory...",
+                Location = new Point(10, 46),
+                Size = new Size(158, 15),
+                Font = new Font("Segoe UI", 7.8f),
+                ForeColor = TextMuted,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            _barRam = new DarkProgressBar
+            {
+                Location = new Point(10, 72),
+                Size = new Size(158, 10)
+            };
+            ramCard.Controls.AddRange(new Control[] { lblRamTitle, _lblRamPct, _lblRamUsage, _lblRamFree, _barRam });
+
+            // Compact Top Processes Card (548 x 100)
+            var procCard = CreateMetricCard(new Point(18, 142), new Size(548, 100));
+            var lblProcTitle = new Label
+            {
+                Text = "TOP PROCESSES (CPU / RAM)",
+                Location = new Point(10, 5),
+                Size = new Size(260, 15),
+                Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
+                ForeColor = Emerald
+            };
+            var lblProcCols = new Label
+            {
+                Text = "CPU          RAM",
+                Location = new Point(388, 5),
+                Size = new Size(144, 15),
+                Font = new Font("Consolas", 7.8f, FontStyle.Bold),
+                ForeColor = TextMuted,
+                TextAlign = ContentAlignment.TopRight
+            };
+            _topProcessesView = new TopProcessesView
+            {
+                Location = new Point(8, 22),
+                Size = new Size(532, 74)
+            };
+            procCard.Controls.AddRange(new Control[] { lblProcTitle, lblProcCols, _topProcessesView });
+
+            // --- Quick Session Actions ---
+            var lblSec1 = CreateSectionLabel("Quick Session Actions", new Point(18, 248));
+
+            var btnFolder = CreateCardButton("📂  Open Unchained Folder", new Point(18, 272), new Size(268, 30));
             btnFolder.Click += (s, e) => OpenDirectoryInPortableExplorer(_baseDirectory);
 
-            var btnPwsh = CreateCardButton("💻  Launch PowerShell 7 (pwsh)", new Point(296, 48), new Size(260, 44));
+            var btnPwsh = CreateCardButton("💻  Launch PowerShell 7 (pwsh)", new Point(298, 272), new Size(268, 30));
             btnPwsh.Click += (s, e) => LaunchPowerShell7();
 
-            var btnLog = CreateCardButton("📜  View Session Log", new Point(20, 102), new Size(260, 44));
+            var btnLog = CreateCardButton("📜  View Session Log", new Point(18, 308), new Size(268, 30));
             btnLog.Click += (s, e) => OpenSessionLog();
 
-            var btnCleanCache = CreateCardButton("🧹  Clean Temp && DXCache", new Point(296, 102), new Size(260, 44));
+            var btnCleanCache = CreateCardButton("🧹  Clean Temp && DXCache", new Point(298, 308), new Size(268, 30));
             btnCleanCache.Click += (s, e) =>
             {
                 try
@@ -304,37 +546,39 @@ namespace OpenGFN.Desktop
                 }
             };
 
-            var lblSec2 = CreateSectionLabel("Jump Into Action (Auto-Launch After Boot)", new Point(20, 174));
+            // --- Jump Into Action ---
+            var lblSec2 = CreateSectionLabel("Jump Into Action (Auto-Launch After Boot)", new Point(18, 346));
 
             _chkJumpIntoAction = new CheckBox
             {
                 Text = "Automatically launch a Steam game (AppID / steam://run/<id>) or program (.exe / .lnk):",
                 Checked = Settings.Current.JumpIntoActionEnabled,
-                Location = new Point(22, 206),
+                Location = new Point(20, 370),
                 AutoSize = true
             };
 
-            _txtJumpTarget = CreateTextBox(Settings.Current.JumpIntoActionTarget, new Point(22, 236), 534);
+            _txtJumpTarget = CreateTextBox(Settings.Current.JumpIntoActionTarget, new Point(20, 394), 546);
 
             var lblHint = new Label
             {
-                Text = "Tip: Type '730' to auto-launch Counter-Strike 2, or a full path like I:\\MyTools\\App.exe.\n" +
-                       "Session Hotkeys:  Ctrl+F4 (Close)  •  Ctrl+L (Show Desktop)  •  Ctrl+Tab (Switch)  •  Ctrl+Win (Start)",
-                Font = new Font("Segoe UI", 8.5f),
+                Text = "Tip: '730' for CS2 or I:\\App.exe  •  Hotkeys: Ctrl+F4 (Close), Ctrl+L (Desktop), Ctrl+Tab, Ctrl+Win",
+                Font = new Font("Segoe UI", 8f),
                 ForeColor = TextMuted,
-                Location = new Point(22, 274),
-                Size = new Size(540, 52)
+                Location = new Point(20, 420),
+                Size = new Size(546, 18),
+                AutoEllipsis = true
             };
 
+            // --- Shutdown Session ---
             var btnShutdown = new Button
             {
                 Text = "⏻  Shutdown Session (Flush Saves && Exit GFN)",
-                Location = new Point(20, 340),
-                Size = new Size(536, 44),
+                Location = new Point(18, 446),
+                Size = new Size(548, 36),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(127, 29, 29),
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.8f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 9.6f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             btnShutdown.FlatAppearance.BorderColor = Color.FromArgb(220, 38, 38);
@@ -357,10 +601,219 @@ namespace OpenGFN.Desktop
 
             page.Controls.AddRange(new Control[]
             {
+                lblSpecsHeader, _btnCopySpecs, cpuCard, gpuCard, ramCard, procCard,
                 lblSec1, btnFolder, btnPwsh, btnLog, btnCleanCache,
                 lblSec2, _chkJumpIntoAction, _txtJumpTarget, lblHint, btnShutdown
             });
             return page;
+        }
+
+        private static Panel CreateMetricCard(Point location, Size size)
+        {
+            var card = new Panel
+            {
+                Location = location,
+                Size = size,
+                BackColor = CardBg
+            };
+            card.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(Color.FromArgb(45, 58, 76), 1))
+                {
+                    e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+                }
+            };
+            return card;
+        }
+
+        private void UpdateMonitorTimerState()
+        {
+            if (_monitorTimer == null || IsDisposed || Disposing)
+                return;
+
+            bool shouldRun = Visible && WindowState != FormWindowState.Minimized && _activePageIndex == 0;
+            if (shouldRun && !_monitorTimer.Enabled)
+            {
+                _monitorTimer.Start();
+            }
+            else if (!shouldRun && _monitorTimer.Enabled)
+            {
+                _monitorTimer.Stop();
+            }
+        }
+
+        private void TriggerMonitorRefresh(bool primeFirst)
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated)
+                return;
+
+            if (!primeFirst && (!Visible || WindowState == FormWindowState.Minimized || _activePageIndex != 0))
+                return;
+
+            if (Interlocked.CompareExchange(ref _monitorRefreshInFlight, 1, 0) != 0)
+                return;
+
+            CancellationToken ct = _formCts.Token;
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (ct.IsCancellationRequested)
+                        return;
+
+                    if (primeFirst)
+                    {
+                        _systemMonitor.PrimeBaselines();
+                        // Short warm-up interval so the very first rendered snapshot has live CPU % and process CPU %.
+                        if (ct.WaitHandle.WaitOne(350))
+                            return;
+                    }
+
+                    if (ct.IsCancellationRequested)
+                        return;
+
+                    SystemSpecsSnapshot snapshot = _systemMonitor.CaptureSnapshot(_baseDirectory, maxProcesses: 5);
+                    if (ct.IsCancellationRequested)
+                        return;
+
+                    if (IsHandleCreated && !IsDisposed && !Disposing)
+                    {
+                        BeginInvoke((Action)(() =>
+                        {
+                            if (!IsDisposed && !Disposing)
+                                ApplyMonitorSnapshot(snapshot);
+                        }));
+                    }
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _monitorRefreshInFlight, 0);
+                }
+            }, ct);
+        }
+
+        private void ApplyMonitorSnapshot(SystemSpecsSnapshot snapshot)
+        {
+            if (snapshot == null)
+                return;
+
+            _lastMonitorSnapshot = snapshot;
+
+            // CPU
+            _lblCpuPct.Text = string.Format(CultureInfo.InvariantCulture, "{0:F0}%", snapshot.CpuUsagePercent);
+            _lblCpuPct.ForeColor = GetUsageColor(snapshot.CpuUsagePercent);
+            _lblCpuName.Text = snapshot.CpuName;
+            _lblCpuCores.Text = $"{snapshot.PhysicalCores} Cores / {snapshot.LogicalThreads} Threads";
+            _barCpu.Value = snapshot.CpuUsagePercent;
+            _toolTip.SetToolTip(_lblCpuName, snapshot.CpuName);
+
+            // GPU & VRAM
+            GpuMetrics gpu = snapshot.Gpu ?? new GpuMetrics();
+            _lblGpuName.Text = gpu.Name;
+            _toolTip.SetToolTip(_lblGpuName, gpu.Name);
+
+            if (gpu.HasUsage)
+            {
+                _lblGpuPct.Text = string.Format(CultureInfo.InvariantCulture, "{0:F0}%", gpu.UsagePercent);
+                _lblGpuPct.ForeColor = GetUsageColor(gpu.UsagePercent);
+                _barGpu.Value = gpu.UsagePercent;
+            }
+            else
+            {
+                _lblGpuPct.Text = "N/A";
+                _lblGpuPct.ForeColor = TextMuted;
+                _barGpu.Value = 0;
+            }
+
+            if (gpu.VramTotalBytes > 0)
+            {
+                _lblVram.Text = "VRAM: " + SystemMonitor.FormatVramPair(gpu.VramUsedBytes, gpu.VramTotalBytes);
+                _barVram.Value = gpu.VramUsagePercent;
+                _toolTip.SetToolTip(_lblVram, $"VRAM Usage: {gpu.VramUsagePercent:F0}% ({gpu.Source})");
+            }
+            else
+            {
+                _lblVram.Text = "VRAM: N/A";
+                _barVram.Value = 0;
+            }
+
+            // RAM
+            if (snapshot.RamTotalBytes > 0)
+            {
+                _lblRamPct.Text = string.Format(CultureInfo.InvariantCulture, "{0:F0}%", snapshot.RamUsagePercent);
+                _lblRamPct.ForeColor = GetUsageColor(snapshot.RamUsagePercent);
+                _lblRamUsage.Text = SystemMonitor.FormatRamPair(snapshot.RamUsedBytes, snapshot.RamTotalBytes);
+                ulong freeBytes = snapshot.RamTotalBytes > snapshot.RamUsedBytes
+                    ? snapshot.RamTotalBytes - snapshot.RamUsedBytes
+                    : 0UL;
+                _lblRamFree.Text = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0:F1} GB available",
+                    SystemMonitor.BytesToGiB(freeBytes));
+                _barRam.Value = snapshot.RamUsagePercent;
+            }
+            else
+            {
+                _lblRamPct.Text = "N/A";
+                _lblRamPct.ForeColor = TextMuted;
+                _lblRamUsage.Text = "N/A";
+                _lblRamFree.Text = string.Empty;
+                _barRam.Value = 0;
+            }
+
+            // Top Processes
+            _topProcessesView.SetProcesses(snapshot.TopProcesses);
+
+            // Header uptime/storage refresh
+            if (_lblTelemetry != null && !_lblTelemetry.IsDisposed)
+                _lblTelemetry.Text = BuildTelemetrySummary(snapshot.WorkspaceDriveSummary);
+        }
+
+        private async Task CopySpecsToClipboardAsync()
+        {
+            try
+            {
+                SystemSpecsSnapshot snapshot = _lastMonitorSnapshot;
+                if (snapshot == null)
+                {
+                    _btnCopySpecs.Enabled = false;
+                    snapshot = await Task.Run(() => _systemMonitor.CaptureSnapshot(_baseDirectory, maxProcesses: 5), _formCts.Token);
+                    if (!IsDisposed && !Disposing)
+                        ApplyMonitorSnapshot(snapshot);
+                }
+
+                string summary = SystemMonitor.FormatSpecsSummary(snapshot);
+                Clipboard.SetText(summary);
+
+                if (_btnCopySpecs != null && !_btnCopySpecs.IsDisposed)
+                {
+                    _btnCopySpecs.Text = "✓ Copied!";
+                    _btnCopySpecs.ForeColor = Emerald;
+                    _copyFeedbackTimer.Stop();
+                    _copyFeedbackTimer.Start();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not copy specs to clipboard: {ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (_btnCopySpecs != null && !_btnCopySpecs.IsDisposed)
+                    _btnCopySpecs.Enabled = true;
+            }
+        }
+
+        private static Color GetUsageColor(double percent)
+        {
+            if (percent >= 90.0)
+                return Color.FromArgb(248, 113, 113); // Red
+            if (percent >= 70.0)
+                return Color.FromArgb(251, 191, 36);  // Amber
+            return Emerald;
         }
 
         private Panel BuildEnginePage()
@@ -827,12 +1280,17 @@ namespace OpenGFN.Desktop
 
         private void SelectPage(int index)
         {
+            _activePageIndex = index;
             for (int i = 0; i < _pages.Length; i++)
             {
                 _pages[i].Visible = (i == index);
                 _navButtons[i].BackColor = (i == index) ? CardBg : SidebarBg;
                 _navButtons[i].ForeColor = (i == index) ? Emerald : Color.WhiteSmoke;
             }
+
+            UpdateMonitorTimerState();
+            if (index == 0 && IsHandleCreated && Visible)
+                TriggerMonitorRefresh(primeFirst: false);
         }
 
         private static Label CreateSectionLabel(string text, Point location) => new Label
@@ -1640,6 +2098,175 @@ namespace OpenGFN.Desktop
             catch (Exception ex)
             {
                 MessageBox.Show($"Could not save StartupBatch.bat: {ex.Message}", "GFN Unchained", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private sealed class DarkProgressBar : Control
+        {
+            private double _value;
+
+            public double Value
+            {
+                get => _value;
+                set
+                {
+                    double clamped = SystemMonitor.ClampPercent(value);
+                    if (Math.Abs(_value - clamped) < 0.05)
+                        return;
+                    _value = clamped;
+                    Invalidate();
+                }
+            }
+
+            public DarkProgressBar()
+            {
+                DoubleBuffered = true;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+                BackColor = InputBg;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Rectangle bounds = ClientRectangle;
+                if (bounds.Width <= 0 || bounds.Height <= 0)
+                    return;
+
+                using (var bgBrush = new SolidBrush(InputBg))
+                {
+                    e.Graphics.FillRectangle(bgBrush, bounds);
+                }
+
+                int innerWidth = Math.Max(0, bounds.Width - 2);
+                int fillWidth = (int)Math.Round(innerWidth * (_value / 100.0));
+                if (fillWidth > 0 && bounds.Height > 2)
+                {
+                    using (var fillBrush = new SolidBrush(GetUsageColor(_value)))
+                    {
+                        e.Graphics.FillRectangle(fillBrush, 1, 1, fillWidth, bounds.Height - 2);
+                    }
+                }
+
+                using (var borderPen = new Pen(Color.FromArgb(45, 58, 76), 1))
+                {
+                    e.Graphics.DrawRectangle(borderPen, 0, 0, bounds.Width - 1, bounds.Height - 1);
+                }
+            }
+        }
+
+        private sealed class TopProcessesView : Control
+        {
+            private static readonly Color RowAltBg = Color.FromArgb(19, 26, 36);
+            private readonly Font _rowFont = new Font("Consolas", 8f);
+            private List<ProcessResourceInfo> _items = new List<ProcessResourceInfo>();
+            private bool _hasSample;
+
+            public TopProcessesView()
+            {
+                DoubleBuffered = true;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+                BackColor = InputBg;
+            }
+
+            public void SetProcesses(List<ProcessResourceInfo> items)
+            {
+                _hasSample = true;
+                _items = items ?? new List<ProcessResourceInfo>();
+                Invalidate();
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Rectangle bounds = ClientRectangle;
+                if (bounds.Width <= 0 || bounds.Height <= 0)
+                    return;
+
+                using (var bgBrush = new SolidBrush(InputBg))
+                {
+                    e.Graphics.FillRectangle(bgBrush, bounds);
+                }
+
+                if (!_hasSample)
+                {
+                    TextRenderer.DrawText(
+                        e.Graphics,
+                        "Sampling live processes...",
+                        _rowFont,
+                        new Rectangle(8, 0, bounds.Width - 16, bounds.Height),
+                        TextMuted,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+                    return;
+                }
+
+                if (_items.Count == 0)
+                {
+                    TextRenderer.DrawText(
+                        e.Graphics,
+                        "No active user processes reported.",
+                        _rowFont,
+                        new Rectangle(8, 0, bounds.Width - 16, bounds.Height),
+                        TextMuted,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+                    return;
+                }
+
+                int maxRows = Math.Min(5, _items.Count);
+                int rowHeight = Math.Max(14, (bounds.Height - 2) / 5);
+                int ramColWidth = 76;
+                int cpuColWidth = 58;
+                int rightPad = 8;
+                int ramX = bounds.Width - rightPad - ramColWidth;
+                int cpuX = ramX - cpuColWidth - 6;
+                int nameWidth = Math.Max(60, cpuX - 14);
+
+                for (int i = 0; i < maxRows; i++)
+                {
+                    ProcessResourceInfo p = _items[i];
+                    int y = 1 + i * rowHeight;
+
+                    if (i % 2 == 1)
+                    {
+                        using (var altBrush = new SolidBrush(RowAltBg))
+                        {
+                            e.Graphics.FillRectangle(altBrush, 1, y, bounds.Width - 2, rowHeight);
+                        }
+                    }
+
+                    TextRenderer.DrawText(
+                        e.Graphics,
+                        p.DisplayName,
+                        _rowFont,
+                        new Rectangle(8, y, nameWidth, rowHeight),
+                        Color.WhiteSmoke,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                    string cpuText = string.Format(CultureInfo.InvariantCulture, "{0:F1}%", p.CpuPercent);
+                    Color cpuColor = p.CpuPercent >= 25.0 ? GetUsageColor(Math.Min(100.0, p.CpuPercent * 2.0)) : (p.CpuPercent >= 1.0 ? Emerald : TextMuted);
+                    TextRenderer.DrawText(
+                        e.Graphics,
+                        cpuText,
+                        _rowFont,
+                        new Rectangle(cpuX, y, cpuColWidth, rowHeight),
+                        cpuColor,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPrefix);
+
+                    string ramText = SystemMonitor.FormatBytesCompact(p.MemoryBytes);
+                    TextRenderer.DrawText(
+                        e.Graphics,
+                        ramText,
+                        _rowFont,
+                        new Rectangle(ramX, y, ramColWidth, rowHeight),
+                        Color.FromArgb(203, 213, 225),
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPrefix);
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    _rowFont.Dispose();
+                }
+                base.Dispose(disposing);
             }
         }
     }
