@@ -3,6 +3,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace OpenGFN.Core
 {
@@ -164,25 +166,54 @@ namespace OpenGFN.Core
                 SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
         }
 
+        private static int _envBroadcastRunning;
+        private static int _envBroadcastPending;
+
+        /// <summary>
+        /// Broadcasts WM_SETTINGCHANGE ("Environment") asynchronously on a background thread with a short
+        /// per-window timeout so unresponsive/non-pumping top-level windows on GFN VMs never stall boot.
+        /// Concurrent calls are coalesced while guaranteeing a follow-up broadcast if another change arrives mid-flight.
+        /// </summary>
         public static void BroadcastEnvironmentChange()
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return;
 
-            try
+            Interlocked.Exchange(ref _envBroadcastPending, 1);
+            if (Interlocked.CompareExchange(ref _envBroadcastRunning, 1, 0) != 0)
+                return;
+
+            Task.Run(() =>
             {
-                SendMessageTimeout(
-                    (IntPtr)HWND_BROADCAST,
-                    WM_SETTINGCHANGE,
-                    IntPtr.Zero,
-                    "Environment",
-                    SMTO_ABORTIFHUNG,
-                    5000,
-                    out _);
-            }
-            catch
-            {
-            }
+                try
+                {
+                    while (Interlocked.Exchange(ref _envBroadcastPending, 0) != 0)
+                    {
+                        try
+                        {
+                            SendMessageTimeout(
+                                (IntPtr)HWND_BROADCAST,
+                                WM_SETTINGCHANGE,
+                                IntPtr.Zero,
+                                "Environment",
+                                SMTO_ABORTIFHUNG,
+                                250,
+                                out _);
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _envBroadcastRunning, 0);
+                    if (Volatile.Read(ref _envBroadcastPending) != 0)
+                    {
+                        BroadcastEnvironmentChange();
+                    }
+                }
+            });
         }
 
         public static void CreateShortcut(

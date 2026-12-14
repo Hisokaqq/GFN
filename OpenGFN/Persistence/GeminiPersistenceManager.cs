@@ -636,24 +636,33 @@ namespace OpenGFN.Persistence
 
             try
             {
+                bool changed = false;
                 using (RegistryKey envKey = Registry.CurrentUser.CreateSubKey("Environment"))
                 {
                     if (envKey != null)
                     {
+                        string existing = envKey.GetValue(GeminiApiKeyEnvVar, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
                         if (hasKey)
                         {
-                            envKey.SetValue(GeminiApiKeyEnvVar, trimmed, RegistryValueKind.String);
+                            if (!string.Equals(existing, trimmed, StringComparison.Ordinal))
+                            {
+                                envKey.SetValue(GeminiApiKeyEnvVar, trimmed, RegistryValueKind.String);
+                                changed = true;
+                            }
                         }
-                        else if (envKey.GetValue(GeminiApiKeyEnvVar) != null)
+                        else if (existing != null)
                         {
                             envKey.DeleteValue(GeminiApiKeyEnvVar, throwOnMissingValue: false);
+                            changed = true;
                         }
 
-                        envKey.Flush();
+                        if (changed)
+                            envKey.Flush();
                     }
                 }
 
-                NativeMethods.BroadcastEnvironmentChange();
+                if (changed)
+                    NativeMethods.BroadcastEnvironmentChange();
 
                 if (hasKey)
                     Logger.Info("Injected GEMINI_API_KEY into HKCU\\Environment.");

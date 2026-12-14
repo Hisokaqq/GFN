@@ -59,7 +59,7 @@ namespace OpenGFN.Installers
                 Environment.SetEnvironmentVariable("HOME", userProfile);
 
             // Never leave a Windows path in BROWSER (breaks CLI browser launchers that split BROWSER on ':').
-            RemoveBrokenBrowserEnvVar(broadcast: false);
+            bool changed = RemoveBrokenBrowserEnvVar(broadcast: false);
 
             string currentPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
             currentPath = AddPathIfMissing(currentPath, dotnetRoot);
@@ -76,26 +76,52 @@ namespace OpenGFN.Installers
                 {
                     if (envKey != null)
                     {
-                        envKey.SetValue("DOTNET_ROOT", dotnetRoot, RegistryValueKind.String);
-                        envKey.SetValue("POWERSHELL_ROOT", powershellRoot, RegistryValueKind.String);
+                        bool registryChanged = false;
+                        registryChanged |= SetRegistryStringIfChanged(envKey, "DOTNET_ROOT", dotnetRoot, RegistryValueKind.String);
+                        registryChanged |= SetRegistryStringIfChanged(envKey, "POWERSHELL_ROOT", powershellRoot, RegistryValueKind.String);
                         if (!string.IsNullOrWhiteSpace(userProfile) && envKey.GetValue("HOME") == null)
+                        {
                             envKey.SetValue("HOME", userProfile, RegistryValueKind.String);
+                            registryChanged = true;
+                        }
 
-                        string userPath = envKey.GetValue("Path", string.Empty)?.ToString() ?? string.Empty;
-                        userPath = AddPathIfMissing(userPath, dotnetRoot);
-                        userPath = AddPathIfMissing(userPath, powershellRoot);
-                        userPath = AddPathIfMissing(userPath, portableAppsRoot);
-                        envKey.SetValue("Path", userPath, RegistryValueKind.ExpandString);
-                        envKey.Flush();
+                        string existingUserPath = envKey.GetValue("Path", string.Empty, RegistryValueOptions.DoNotExpandEnvironmentNames)?.ToString() ?? string.Empty;
+                        string updatedUserPath = existingUserPath;
+                        updatedUserPath = AddPathIfMissing(updatedUserPath, dotnetRoot);
+                        updatedUserPath = AddPathIfMissing(updatedUserPath, powershellRoot);
+                        updatedUserPath = AddPathIfMissing(updatedUserPath, portableAppsRoot);
+
+                        if (!string.Equals(existingUserPath, updatedUserPath, StringComparison.Ordinal))
+                        {
+                            envKey.SetValue("Path", updatedUserPath, RegistryValueKind.ExpandString);
+                            registryChanged = true;
+                        }
+
+                        if (registryChanged)
+                        {
+                            envKey.Flush();
+                            changed = true;
+                        }
                     }
                 }
 
-                NativeMethods.BroadcastEnvironmentChange();
+                if (changed)
+                    NativeMethods.BroadcastEnvironmentChange();
             }
             catch (Exception ex)
             {
                 Logger.Warn($"Could not persist HKCU\\Environment PATH: {ex.Message}");
             }
+        }
+
+        private static bool SetRegistryStringIfChanged(RegistryKey key, string name, string value, RegistryValueKind kind)
+        {
+            string existing = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            if (string.Equals(existing, value, StringComparison.Ordinal))
+                return false;
+
+            key.SetValue(name, value, kind);
+            return true;
         }
 
         public static string AddPathIfMissing(string currentPath, string directory)
@@ -801,12 +827,12 @@ namespace OpenGFN.Installers
         /// Setting BROWSER to a Windows path (e.g. I:\...\waterfox.exe) breaks CLI OAuth browser launchers
         /// that parse BROWSER using ':' as a POSIX list separator.
         /// </summary>
-        public static void RemoveBrokenBrowserEnvVar(bool broadcast = true)
+        public static bool RemoveBrokenBrowserEnvVar(bool broadcast = true)
         {
             Environment.SetEnvironmentVariable("BROWSER", null);
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                return;
+                return false;
 
             try
             {
@@ -823,8 +849,13 @@ namespace OpenGFN.Installers
 
                 if (deleted && broadcast)
                     NativeMethods.BroadcastEnvironmentChange();
+
+                return deleted;
             }
-            catch { }
+            catch
+            {
+                return false;
+            }
         }
 
         private static void RegisterProgId(
