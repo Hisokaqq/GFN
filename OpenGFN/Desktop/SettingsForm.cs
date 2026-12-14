@@ -600,7 +600,7 @@ namespace OpenGFN.Desktop
 
             var lblHint = new Label
             {
-                Text = "Tip: '730' for CS2 or I:\\App.exe  •  Hotkeys: Ctrl+F4 (Close), Ctrl+L (Desktop), Ctrl+Tab, Ctrl+Win",
+                Text = "Tip: '730' for CS2 or I:\\App.exe  •  Hotkeys: Alt+Tab, Ctrl+Tab, Ctrl+F4, Ctrl+L, Ctrl+Win",
                 Font = new Font("Segoe UI", 8f),
                 ForeColor = TextMuted,
                 Location = new Point(20, 420),
@@ -896,7 +896,7 @@ namespace OpenGFN.Desktop
 
             _chkHotkeys = new CheckBox
             {
-                Text = "Enable In-Session Keyboard Remapper (Ctrl+F4, Ctrl+L, Ctrl+Tab, Ctrl+Win)",
+                Text = "Enable In-Session Keyboard Remapper (Alt+Tab, Ctrl+Tab, Ctrl+F4, Ctrl+L, Ctrl+Win)",
                 Checked = Settings.Current.SessionHotkeysEnabled,
                 Location = new Point(24, 164),
                 AutoSize = true

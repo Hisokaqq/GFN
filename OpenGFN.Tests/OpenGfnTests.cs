@@ -352,6 +352,87 @@ namespace OpenGFN.Tests
         }
 
         [Fact]
+        public void HotkeyService_ClassifiesAltTabAndAltShiftTab()
+        {
+            // Alt + Tab -> AltTabNext
+            Assert.Equal(SessionHotkeyAction.AltTabNext,
+                HotkeyService.ClassifyKeyDown(0x09, ctrlDown: false, altDown: true, shiftDown: false, winDown: false));
+
+            // Alt + Shift + Tab -> AltTabPrevious
+            Assert.Equal(SessionHotkeyAction.AltTabPrevious,
+                HotkeyService.ClassifyKeyDown(0x09, ctrlDown: false, altDown: true, shiftDown: true, winDown: false));
+
+            // Ctrl+Alt+Tab (AltGr) and Win+Alt+Tab must not trigger AltTab
+            Assert.Equal(SessionHotkeyAction.None,
+                HotkeyService.ClassifyKeyDown(0x09, ctrlDown: true, altDown: true, shiftDown: false, winDown: false));
+            Assert.Equal(SessionHotkeyAction.None,
+                HotkeyService.ClassifyKeyDown(0x09, ctrlDown: false, altDown: true, shiftDown: false, winDown: true));
+
+            // Alt key helper
+            Assert.True(HotkeyService.IsAltKey(0x12)); // VK_MENU
+            Assert.True(HotkeyService.IsAltKey(0xA4)); // VK_LMENU
+            Assert.True(HotkeyService.IsAltKey(0xA5)); // VK_RMENU
+            Assert.False(HotkeyService.IsAltKey(0x09)); // VK_TAB
+        }
+
+        [Fact]
+        public void HotkeyService_WindowSwitcherSelectionMath_CyclesAndWrapsCorrectly()
+        {
+            // Empty list
+            Assert.Equal(-1, HotkeyService.ComputeInitialSwitcherIndex(0, 0, reverse: false));
+            Assert.Equal(-1, HotkeyService.ComputeNextSwitcherIndex(0, 0, reverse: false));
+
+            // Single window always selects index 0
+            Assert.Equal(0, HotkeyService.ComputeInitialSwitcherIndex(1, 0, reverse: false));
+            Assert.Equal(0, HotkeyService.ComputeInitialSwitcherIndex(1, -1, reverse: true));
+
+            // Multiple windows with foreground at index 0 -> Alt+Tab selects index 1 (MRU previous)
+            Assert.Equal(1, HotkeyService.ComputeInitialSwitcherIndex(3, 0, reverse: false));
+            Assert.Equal(2, HotkeyService.ComputeInitialSwitcherIndex(3, 0, reverse: true));
+
+            // Foreground not in list (e.g. desktop focused) -> Alt+Tab selects 0, Alt+Shift+Tab selects last
+            Assert.Equal(0, HotkeyService.ComputeInitialSwitcherIndex(3, -1, reverse: false));
+            Assert.Equal(2, HotkeyService.ComputeInitialSwitcherIndex(3, -1, reverse: true));
+
+            // Subsequent cycling forward & backward with wrap-around
+            Assert.Equal(2, HotkeyService.ComputeNextSwitcherIndex(1, 3, reverse: false));
+            Assert.Equal(0, HotkeyService.ComputeNextSwitcherIndex(2, 3, reverse: false));
+            Assert.Equal(2, HotkeyService.ComputeNextSwitcherIndex(0, 3, reverse: true));
+            Assert.Equal(1, HotkeyService.ComputeNextSwitcherIndex(2, 3, reverse: true));
+        }
+
+        [Fact]
+        public void HotkeyService_ShouldIncludeWindow_FiltersShellToolCloakedAndZeroSizeWindows()
+        {
+            // Normal visible top-level app window
+            Assert.True(HotkeyService.ShouldIncludeWindow("Chrome_WidgetWin_1", "Waterfox", true, false, false, 0, 1280, 720));
+
+            // Minimized window is still switchable even if reported rect is 0x0
+            Assert.True(HotkeyService.ShouldIncludeWindow("Notepad++", "notes.txt - Notepad++", true, true, false, 0, 0, 0));
+
+            // Invisible, cloaked, or empty title windows are excluded
+            Assert.False(HotkeyService.ShouldIncludeWindow("Chrome_WidgetWin_1", "Hidden", false, false, false, 0, 800, 600));
+            Assert.False(HotkeyService.ShouldIncludeWindow("ApplicationFrameWindow", "Settings", true, false, true, 0, 800, 600));
+            Assert.False(HotkeyService.ShouldIncludeWindow("Chrome_WidgetWin_1", "   ", true, false, false, 0, 800, 600));
+
+            // Tool windows and WS_EX_NOACTIVATE (without WS_EX_APPWINDOW) are excluded
+            Assert.False(HotkeyService.ShouldIncludeWindow("ToolPalette", "Tools", true, false, false, NativeMethods.WS_EX_TOOLWINDOW, 300, 400));
+            Assert.False(HotkeyService.ShouldIncludeWindow("Overlay", "HUD", true, false, false, NativeMethods.WS_EX_NOACTIVATE, 300, 400));
+            Assert.True(HotkeyService.ShouldIncludeWindow("AppWin", "App", true, false, false, NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_APPWINDOW, 300, 400));
+
+            // Zero-size non-minimized helper window is excluded
+            Assert.False(HotkeyService.ShouldIncludeWindow("HelperWnd", "Helper", true, false, false, 0, 0, 0));
+
+            // Desktop shell & GFN system windows are excluded
+            Assert.False(HotkeyService.ShouldIncludeWindow("Progman", "Program Manager", true, false, false, 0, 1920, 1080));
+            Assert.False(HotkeyService.ShouldIncludeWindow("WorkerW", "Desktop", true, false, false, 0, 1920, 1080));
+            Assert.False(HotkeyService.ShouldIncludeWindow("Shell_TrayWnd", "Taskbar", true, false, false, 0, 1920, 40));
+            Assert.False(HotkeyService.ShouldIncludeWindow("NvContainerWindowClass", "NVIDIA", true, false, false, 0, 100, 100));
+            Assert.False(HotkeyService.ShouldIncludeWindow("ZxClass", "StartHookWindow", true, false, false, 0, 200, 200));
+            Assert.False(HotkeyService.ShouldIncludeWindow("ZxClass", "CustomExplorer", true, false, false, 0, 200, 200));
+        }
+
+        [Fact]
         public void NvidiaManager_AllocDwordSetting_WritesExactNvdrsMemoryLayout()
         {
             IntPtr ptr = NvidiaManager.AllocDwordSetting(

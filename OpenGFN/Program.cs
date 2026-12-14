@@ -236,7 +236,7 @@ namespace OpenGFN
                     });
                 }
 
-                // 1. Start low-level session keyboard shortcut service (Ctrl+F4, Ctrl+L, Ctrl+Tab, Ctrl+Win).
+                // 1. Start low-level session keyboard shortcut service (Alt+Tab, Ctrl+Tab, Ctrl+F4, Ctrl+L, Ctrl+Win).
                 hotkeys.Start();
 
                 // 2. Fire-and-forget background services & guards:
