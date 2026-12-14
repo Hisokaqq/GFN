@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -774,11 +775,11 @@ namespace OpenGFN.AI
                 OcrCaptureResult ocr = await RunScreenOcrAsync(baseDirectory, captureBounds, cancellationToken).ConfigureAwait(false);
                 payload["ocrFallback"] = ocr.ToDictionary();
 
-                // Tier 2 (Icon/Graphics fallback): Portable Vision GGUF when OCR finds <= 2 blocks or explicitly forced
+                // Tier 2 (Icon/Graphics fallback): built-in multimodal Qwen3.5 Vision on the live llama-server (0 extra VRAM)
                 bool needTier2 = forceVisionFallback || !ocr.Available || ocr.Blocks.Count <= 2;
                 if (needTier2)
                 {
-                    if (VisionHandlerOverride != null || LocalAiManager.IsVisionModelInstalled(baseDirectory))
+                    if (VisionHandlerOverride != null || LocalAiManager.IsVisionProjectorPresent(baseDirectory))
                     {
                         VisionInspectResult vision = await RunVisionInspectAsync(
                             baseDirectory,
@@ -792,7 +793,7 @@ namespace OpenGFN.AI
                         payload["visionFallback"] = new Dictionary<string, object>
                         {
                             ["available"] = false,
-                            ["message"] = "Vision GGUF (Qwen2.5-VL-3B + mmproj) is not downloaded yet. Click 'Vision Model' in Control Hub -> Local AI to install it into LocalAI\\vision\\."
+                            ["message"] = "Vision projector (mmproj) is not installed yet. Click 'Install' in Control Hub -> Local AI to install Qwen3.5-35B-A3B + its paired mmproj."
                         };
                     }
                 }
@@ -1421,29 +1422,68 @@ namespace OpenGFN.AI
             throw new TimeoutException("WinRT OCR operation timed out.");
         }
 
-        /// <summary>
-        /// Builds llama-mtmd-cli.exe arguments for portable Tier 2 Vision GGUF inspection.
-        /// </summary>
-        public static string BuildVisionCliArguments(
-            string visionModelPath,
-            string mmprojPath,
-            string imagePath,
-            string prompt,
-            int gpuLayers = LocalAiManager.DefaultGpuLayers)
+        private static readonly HttpClient VisionHttp = new HttpClient
         {
-            int safeNgl = LocalAiManager.ClampGpuLayers(gpuLayers);
-            return $"-m {QuoteArg(visionModelPath)} --mmproj {QuoteArg(mmprojPath)} --image {QuoteArg(imagePath)} -ngl {safeNgl.ToString(CultureInfo.InvariantCulture)} -fa on -n 1024 --no-display-prompt -p {QuoteArg(prompt)}";
+            Timeout = TimeSpan.FromSeconds(60)
+        };
+
+        /// <summary>
+        /// Builds the OpenAI multimodal chat/completions JSON request sent to the already-running
+        /// llama-server.exe (loaded with Qwen3.5-35B-A3B + mmproj-Q8_0) for fast Tier 2 icon/graphics inspection.
+        /// Disables thinking for this utility call so coordinates return quickly without wasting tokens.
+        /// </summary>
+        public static string BuildVisionChatRequestJson(string modelAlias, string base64Png, string structuredPrompt)
+        {
+            string model = string.IsNullOrWhiteSpace(modelAlias) ? LocalAiManager.DefaultModelAlias : modelAlias.Trim();
+            var payload = new Dictionary<string, object>
+            {
+                ["model"] = model,
+                ["temperature"] = 0.1,
+                ["max_tokens"] = 1024,
+                ["reasoning_effort"] = "none",
+                ["chat_template_kwargs"] = new Dictionary<string, object>
+                {
+                    ["enable_thinking"] = false
+                },
+                ["messages"] = new List<object>
+                {
+                    new Dictionary<string, object>
+                    {
+                        ["role"] = "user",
+                        ["content"] = new List<object>
+                        {
+                            new Dictionary<string, object>
+                            {
+                                ["type"] = "text",
+                                ["text"] = structuredPrompt ?? string.Empty
+                            },
+                            new Dictionary<string, object>
+                            {
+                                ["type"] = "image_url",
+                                ["image_url"] = new Dictionary<string, object>
+                                {
+                                    ["url"] = "data:image/png;base64," + (base64Png ?? string.Empty)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            return MiniJson.Serialize(payload);
         }
 
         /// <summary>
-        /// Tier 2 Visual Fallback (Icon/Graphics): captures screenshot and invokes llama-mtmd-cli.exe
-        /// with the portable Vision GGUF (Qwen2.5-VL-3B + mmproj) stored under LocalAI\vision\.
+        /// Tier 2 Visual Fallback (Icon/Graphics): captures screenshot and sends it directly to the
+        /// already-running multimodal llama-server.exe (Huihui-Qwen3.5-35B-A3B-abliterated + mmproj-Q8_0).
+        /// Uses zero extra VRAM and requires no separate Vision model download.
         /// </summary>
         public static async Task<VisionInspectResult> RunVisionInspectAsync(
             string baseDirectory,
             ScreenBounds region,
             string prompt,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            HttpClient httpClientOverride = null,
+            byte[] pngBytesOverride = null)
         {
             ThrowIfEmergencyStopped();
             ScreenBounds targetRegion = region ?? GetVirtualScreenBounds();
@@ -1454,107 +1494,76 @@ namespace OpenGFN.AI
             if (VisionHandlerOverride != null)
                 return await VisionHandlerOverride(baseDirectory, targetRegion, effectivePrompt, cancellationToken).ConfigureAwait(false);
 
-            string mtmdCli = LocalAiManager.FindLlamaMtmdCliExe(baseDirectory);
-            string visionModel = LocalAiManager.GetVisionModelPath(baseDirectory);
-            string visionMmproj = LocalAiManager.GetVisionMmprojPath(baseDirectory);
+            LocalAiConfig cfg = LocalAiManager.LoadConfig(baseDirectory);
+            int port = cfg != null ? LocalAiManager.ClampPort(cfg.Port) : LocalAiManager.ClampPort(Settings.Current?.LocalAiPort ?? LocalAiManager.DefaultPort);
+            string modelPath = LocalAiManager.ResolveModelPath(baseDirectory, cfg?.ModelPath ?? Settings.Current?.LocalAiModelPath, cfg?.ModelUrl ?? Settings.Current?.LocalAiModelUrl);
+            string modelAlias = LocalAiManager.DeriveModelAlias(modelPath);
 
-            if (string.IsNullOrEmpty(mtmdCli) || !File.Exists(mtmdCli))
+            if (pngBytesOverride == null && !LocalAiManager.IsVisionProjectorPresent(baseDirectory))
             {
                 return new VisionInspectResult
                 {
                     Available = false,
+                    Model = modelAlias,
                     CaptureBounds = targetRegion,
-                    Error = "llama-mtmd-cli.exe not found in LocalAI\\bin\\. Click Install/Reinstall in Control Hub -> Local AI."
+                    Error = "Vision projector (mmproj) is not installed yet. Click Install in Control Hub -> Local AI."
                 };
             }
 
-            if (!File.Exists(visionModel) || !File.Exists(visionMmproj))
+            ScreenBounds actual;
+            byte[] pngBytes;
+            if (pngBytesOverride != null)
             {
-                return new VisionInspectResult
-                {
-                    Available = false,
-                    CaptureBounds = targetRegion,
-                    Error = "Vision GGUF (Qwen2.5-VL-3B + mmproj) is not downloaded yet. Click 'Vision Model' in Control Hub -> Local AI."
-                };
+                pngBytes = pngBytesOverride;
+                actual = targetRegion;
+            }
+            else
+            {
+                pngBytes = CaptureRegionPng(targetRegion, out actual);
             }
 
-            byte[] pngBytes = CaptureRegionPng(targetRegion, out ScreenBounds actual);
             if (pngBytes == null || pngBytes.Length == 0)
             {
                 return new VisionInspectResult
                 {
                     Available = false,
+                    Model = modelAlias,
                     CaptureBounds = actual,
                     Error = "Failed to capture screenshot."
                 };
             }
-
-            string capturesDir = Path.Combine(LocalAiManager.GetVisionDir(baseDirectory), "captures");
-            Directory.CreateDirectory(capturesDir);
-            string imagePath = Path.Combine(capturesDir, $"capture-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.png");
-            File.WriteAllBytes(imagePath, pngBytes);
-            CleanupOldCaptures(capturesDir, maxKeep: 5);
 
             string structuredPrompt =
                 $"Image dimensions are {actual.Width}x{actual.Height} pixels. {effectivePrompt} " +
                 "Return ONLY valid JSON: {\"summary\":\"short description\",\"elements\":[{\"label\":\"name\",\"type\":\"button|icon|input|link|menu\",\"x\":123,\"y\":456}]} " +
                 "where (x, y) are pixel coordinates inside this image.";
 
-            LocalAiConfig cfg = LocalAiManager.LoadConfig(baseDirectory);
-            int ngl = cfg != null ? cfg.GpuLayers : LocalAiManager.DefaultGpuLayers;
-            string cliArgs = BuildVisionCliArguments(visionModel, visionMmproj, imagePath, structuredPrompt, ngl);
-
-            string workDir = Path.GetDirectoryName(mtmdCli) ?? LocalAiManager.GetBinDir(baseDirectory);
-            var psi = new ProcessStartInfo
-            {
-                FileName = mtmdCli,
-                Arguments = cliArgs,
-                WorkingDirectory = workDir,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
-
-            string existingPath = psi.EnvironmentVariables["PATH"] ?? string.Empty;
-            if (existingPath.IndexOf(workDir, StringComparison.OrdinalIgnoreCase) < 0)
-                psi.EnvironmentVariables["PATH"] = string.IsNullOrEmpty(existingPath) ? workDir : workDir + ";" + existingPath;
-
+            string requestJson = BuildVisionChatRequestJson(modelAlias, Convert.ToBase64String(pngBytes), structuredPrompt);
+            string endpoint = LocalAiManager.BuildApiBaseUrl(port) + "/chat/completions";
+            HttpClient client = httpClientOverride ?? VisionHttp;
             CancellationToken actionToken = CreateActionToken(cancellationToken);
 
             try
             {
-                using (Process proc = SteamDetach.StartClean(psi))
+                using (var content = new StringContent(requestJson, Encoding.UTF8, "application/json"))
+                using (HttpResponseMessage resp = await client.PostAsync(endpoint, content, actionToken).ConfigureAwait(false))
                 {
-                    if (proc == null)
-                        throw new InvalidOperationException("Failed to launch llama-mtmd-cli.exe.");
-
-                    Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
-                    Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
-
-                    using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(actionToken))
+                    string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode)
                     {
-                        timeoutCts.CancelAfter(TimeSpan.FromSeconds(60));
-                        while (!proc.HasExited)
+                        return new VisionInspectResult
                         {
-                            if (timeoutCts.IsCancellationRequested || _emergencyStopActive)
-                            {
-                                try { proc.Kill(); } catch { }
-                                break;
-                            }
-                            await Task.Delay(100).ConfigureAwait(false);
-                        }
+                            Available = false,
+                            Model = modelAlias,
+                            CaptureBounds = actual,
+                            Error = $"llama-server multimodal endpoint returned HTTP {(int)resp.StatusCode}: {Truncate(body, 280)}"
+                        };
                     }
 
                     ThrowIfEmergencyStopped();
 
-                    string stdout = await stdoutTask.ConfigureAwait(false);
-                    string stderr = await stderrTask.ConfigureAwait(false);
-
-                    VisionInspectResult parsed = ParseVisionOutput(stdout, actual, Path.GetFileName(visionModel));
-                    if (string.IsNullOrWhiteSpace(parsed.Summary) && parsed.Elements.Count == 0 && !string.IsNullOrWhiteSpace(stderr))
-                        parsed.Error = Truncate(stderr.Trim(), 400);
-                    return parsed;
+                    string assistantContent = ExtractChatCompletionContent(body);
+                    return ParseVisionOutput(assistantContent, actual, modelAlias);
                 }
             }
             catch (Exception ex)
@@ -1562,15 +1571,31 @@ namespace OpenGFN.AI
                 return new VisionInspectResult
                 {
                     Available = false,
-                    Model = Path.GetFileName(visionModel),
+                    Model = modelAlias,
                     CaptureBounds = actual,
                     Error = ex.Message
                 };
             }
         }
 
+        private static string ExtractChatCompletionContent(string responseJson)
+        {
+            Dictionary<string, object> root = MiniJson.ParseObject(responseJson);
+            if (root != null &&
+                root.TryGetValue("choices", out object choicesObj) &&
+                choicesObj is List<object> choices &&
+                choices.Count > 0 &&
+                choices[0] is Dictionary<string, object> firstChoice &&
+                firstChoice.TryGetValue("message", out object msgObj) &&
+                msgObj is Dictionary<string, object> msg)
+            {
+                return MiniJson.GetString(msg, "content");
+            }
+            return responseJson ?? string.Empty;
+        }
+
         /// <summary>
-        /// Parses llama-mtmd-cli vision output (JSON or fallback text with (x, y) pairs) and maps
+        /// Parses multimodal vision output (JSON or fallback text with (x, y) pairs) and maps
         /// image-relative coordinates into absolute screen coordinates using captureBounds.
         /// </summary>
         public static VisionInspectResult ParseVisionOutput(string rawOutput, ScreenBounds captureBounds, string modelName)
@@ -1579,7 +1604,7 @@ namespace OpenGFN.AI
             var res = new VisionInspectResult
             {
                 Available = true,
-                Model = modelName ?? LocalAiManager.DefaultVisionModelFileName,
+                Model = modelName ?? LocalAiManager.DefaultModelAlias,
                 CaptureBounds = bounds
             };
 
@@ -1650,23 +1675,6 @@ namespace OpenGFN.AI
             return res;
         }
 
-        private static void CleanupOldCaptures(string capturesDir, int maxKeep)
-        {
-            try
-            {
-                var files = new DirectoryInfo(capturesDir)
-                    .GetFiles("capture-*.png")
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .Skip(maxKeep)
-                    .ToList();
-                foreach (FileInfo f in files)
-                {
-                    try { f.Delete(); } catch { }
-                }
-            }
-            catch { }
-        }
-
         private static void ThrowIfEmergencyStopped()
         {
             if (_emergencyStopActive)
@@ -1678,13 +1686,6 @@ namespace OpenGFN.AI
             if (string.IsNullOrEmpty(s) || s.Length <= maxLen)
                 return s ?? string.Empty;
             return s.Substring(0, maxLen) + "...";
-        }
-
-        private static string QuoteArg(string value)
-        {
-            if (string.IsNullOrEmpty(value))
-                return "\"\"";
-            return "\"" + value.Replace("\"", "\\\"") + "\"";
         }
     }
 }

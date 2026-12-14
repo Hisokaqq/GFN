@@ -133,7 +133,7 @@ namespace OpenGFN.Tests
                 "{\"runStartupBatch\":false,\"steamInputEnabled\":true,\"bingWallpaper\":false}");
 
             Settings.Load(dir);
-            Assert.Equal(6, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(7, Settings.Current.SettingsSchemaVersion);
             Assert.True(Settings.Current.AutoHideConsole);
             Assert.True(Settings.Current.SessionHotkeysEnabled);
             Assert.True(Settings.Current.InstallDotNetRuntimes);
@@ -970,7 +970,7 @@ namespace OpenGFN.Tests
                 "{\"settingsSchemaVersion\":3,\"googleDriveAutoBackupEnabled\":true}");
 
             Settings.Load(baseDir);
-            Assert.Equal(6, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(7, Settings.Current.SettingsSchemaVersion);
             Assert.Contains(@"%USERPROFILE%\Documents", Settings.Current.GoogleDriveExtraFolders);
             Assert.Contains(@"%USERPROFILE%\Saved Games", Settings.Current.GoogleDriveExtraFolders);
             Assert.Contains(@"%USERPROFILE%\AppData\LocalLow", Settings.Current.GoogleDriveExtraFolders);
@@ -986,7 +986,7 @@ namespace OpenGFN.Tests
             Settings.Save();
 
             Settings.Load(baseDir);
-            Assert.Equal(6, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(7, Settings.Current.SettingsSchemaVersion);
             Assert.Empty(Settings.Current.GoogleDriveExtraFolders);
             Assert.False(Settings.Current.LocalAiPcToolsEnabled);
             Assert.False(Settings.Current.LocalAiDesktopControlEnabled);
@@ -1271,6 +1271,7 @@ namespace OpenGFN.Tests
             Directory.CreateDirectory(mockHome);
 
             string modelPath = LocalAiManager.GetDefaultModelPath(baseDir);
+            string mmprojPath = LocalAiManager.GetDefaultMmprojPath(baseDir);
             string webUiConfig = LocalAiManager.GetWebUiConfigPath(baseDir);
             string logFile = LocalAiManager.GetServerLogPath(baseDir);
 
@@ -1280,10 +1281,12 @@ namespace OpenGFN.Tests
                 contextSize: 65536,
                 gpuLayers: 999,
                 webUiConfigPath: webUiConfig,
-                logFilePath: logFile);
+                logFilePath: logFile,
+                mmprojPath: mmprojPath);
 
             Assert.Contains($"-m \"{modelPath}\"", args);
-            Assert.Contains("--alias \"Qwen3-Coder-30B-A3B\"", args);
+            Assert.Contains($"--mmproj \"{mmprojPath}\"", args);
+            Assert.Contains("--alias \"Qwen3.5-35B-A3B\"", args);
             Assert.Contains("--host 127.0.0.1", args);
             Assert.Contains("--port 8080", args);
             Assert.Contains("-ngl 999", args);
@@ -1291,6 +1294,7 @@ namespace OpenGFN.Tests
             Assert.Contains("-c 65536", args);
             Assert.Contains("-n -1", args);
             Assert.Contains("--jinja", args);
+            Assert.Contains("--reasoning-format deepseek", args);
             Assert.Contains($"--ui-config-file \"{webUiConfig}\"", args);
             Assert.Contains($"--log-file \"{logFile}\"", args);
 
@@ -1311,7 +1315,7 @@ namespace OpenGFN.Tests
         }
 
         [Fact]
-        public async Task LocalAi_InstallAsync_DownloadsLlamaCherryStudioVisionResumesPersistsShortcutAndProbesHealth()
+        public async Task LocalAi_InstallAsync_DownloadsSingleAllInOneModelMmprojCherryStudioCleansLegacyModelsAndProbesHealth()
         {
             string baseDir = Path.Combine(_tempRoot, "GFNUnchained_LocalAiInstall");
             string desktopDir = Path.Combine(_tempRoot, "LocalAiDesktop");
@@ -1320,7 +1324,14 @@ namespace OpenGFN.Tests
             Directory.CreateDirectory(desktopDir);
             Directory.CreateDirectory(mockHome);
 
-            // Build mock llama.cpp CUDA zip (with llama-server.exe, llama-mtmd-cli.exe, and blocked zip-slip entry)
+            // Seed old duplicate GGUF + legacy LocalAI\vision\ folder to verify automatic cleanup reclaims space
+            string oldModelFile = Path.Combine(baseDir, "LocalAI", "models", "Qwen3-Coder-30B-A3B-Q8_0.gguf");
+            string oldVisionFile = Path.Combine(baseDir, "LocalAI", "vision", "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf");
+            Directory.CreateDirectory(Path.GetDirectoryName(oldModelFile));
+            Directory.CreateDirectory(Path.GetDirectoryName(oldVisionFile));
+            File.WriteAllText(oldModelFile, "old-standard-model");
+            File.WriteAllText(oldVisionFile, "old-separate-vision-model");
+
             byte[] llamaZip;
             using (var ms = new MemoryStream())
             {
@@ -1328,8 +1339,6 @@ namespace OpenGFN.Tests
                 {
                     using (var w = new StreamWriter(archive.CreateEntry("llama-server.exe").Open()))
                         w.Write("fake-llama-server-binary");
-                    using (var w = new StreamWriter(archive.CreateEntry("llama-mtmd-cli.exe").Open()))
-                        w.Write("fake-llama-mtmd-cli");
                     using (var w = new StreamWriter(archive.CreateEntry("ggml-cuda.dll").Open()))
                         w.Write("fake-cuda-backend");
                     using (var w = new StreamWriter(archive.CreateEntry("../../evil.dll").Open()))
@@ -1340,18 +1349,16 @@ namespace OpenGFN.Tests
 
             byte[] cudartZip = CreateZipWithFile("cudart64_12.dll", "fake-cudart-dll");
             byte[] cherryPortableBytes = Encoding.UTF8.GetBytes("MZ-MOCK-CHERRY-STUDIO-PORTABLE-EXE");
-            byte[] modelBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN3-CODER-30B-A3B-Q8_0-PAYLOAD");
-            byte[] visionModelBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN25-VL-3B");
-            byte[] visionMmprojBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-MMPROJ");
+            byte[] modelBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN35-35B-A3B-ABLITERATED-Q8_0");
+            byte[] mmprojBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN35-MMPROJ-Q8_0");
 
             var routes = new Dictionary<string, byte[]>
             {
                 ["/llama-cuda.zip"] = llamaZip,
                 ["/cudart-cuda.zip"] = cudartZip,
                 ["/Cherry-Studio-portable.exe"] = cherryPortableBytes,
-                ["/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q8_0.gguf"] = modelBytes,
-                ["/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf"] = visionModelBytes,
-                ["/mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf"] = visionMmprojBytes,
+                ["/Huihui-Qwen3.5-35B-A3B-abliterated.Q8_0.gguf"] = modelBytes,
+                ["/Huihui-Qwen3.5-35B-A3B-abliterated.mmproj-Q8_0.gguf"] = mmprojBytes,
                 ["/health"] = Encoding.UTF8.GetBytes("{\"status\":\"ok\"}")
             };
 
@@ -1368,15 +1375,14 @@ namespace OpenGFN.Tests
                     LocalAiLlamaCppUrl = $"{server.BaseUrl}/llama-cuda.zip",
                     LocalAiCudaRuntimeUrl = $"{server.BaseUrl}/cudart-cuda.zip",
                     LocalAiChatAppUrl = $"{server.BaseUrl}/Cherry-Studio-portable.exe",
-                    LocalAiModelUrl = $"{server.BaseUrl}/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q8_0.gguf",
+                    LocalAiModelUrl = $"{server.BaseUrl}/Huihui-Qwen3.5-35B-A3B-abliterated.Q8_0.gguf",
+                    LocalAiMmprojUrl = $"{server.BaseUrl}/Huihui-Qwen3.5-35B-A3B-abliterated.mmproj-Q8_0.gguf",
                     LocalAiModelPath = string.Empty,
-                    LocalAiVisionModelUrl = $"{server.BaseUrl}/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
-                    LocalAiVisionMmprojUrl = $"{server.BaseUrl}/mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf",
                     LocalAiSystemPrompt = "Unrestricted test prompt"
                 };
 
                 Assert.False(LocalAiManager.IsInstalled(baseDir, settings));
-                Assert.False(LocalAiManager.IsVisionModelInstalled(baseDir));
+                Assert.False(LocalAiManager.IsVisionProjectorPresent(baseDir, settings));
                 Assert.False(LocalAiManager.ShouldAutoStartOnBoot(baseDir, settings));
 
                 File.WriteAllText(Path.Combine(desktopDir, LocalAiManager.ShortcutFileName), "mock-lnk");
@@ -1391,13 +1397,19 @@ namespace OpenGFN.Tests
                     userHomeOverride: mockHome);
 
                 Assert.True(LocalAiManager.IsInstalled(baseDir, settings));
+                Assert.True(LocalAiManager.IsVisionProjectorPresent(baseDir, settings));
                 Assert.True(LocalAiManager.ShouldAutoStartOnBoot(baseDir, settings));
                 Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "llama-server.exe")));
-                Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "llama-mtmd-cli.exe")));
                 Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "cudart64_12.dll")));
                 Assert.False(File.Exists(Path.Combine(baseDir, "evil.dll")));
                 Assert.Equal(cherryPortableBytes, File.ReadAllBytes(CherryStudioConfigurator.GetChatAppExePath(baseDir)));
                 Assert.Equal(modelBytes, File.ReadAllBytes(LocalAiManager.ResolveModelPath(baseDir, settings.LocalAiModelPath, settings.LocalAiModelUrl)));
+                Assert.Equal(mmprojBytes, File.ReadAllBytes(LocalAiManager.ResolveMmprojPath(baseDir, settings.LocalAiModelPath, settings.LocalAiModelUrl, settings.LocalAiMmprojUrl)));
+
+                // Old duplicate GGUF and legacy LocalAI\vision\ directory were automatically cleaned up
+                Assert.False(File.Exists(oldModelFile));
+                Assert.False(Directory.Exists(LocalAiManager.GetLegacyVisionDir(baseDir)));
+
                 Assert.True(Directory.Exists(CherryStudioConfigurator.GetChatDataDir(baseDir)));
                 Assert.True(File.Exists(CherryStudioConfigurator.GetPresetJsonPath(baseDir)));
                 Assert.True(File.Exists(CherryStudioConfigurator.GetMcpImportJsonPath(baseDir)));
@@ -1415,12 +1427,6 @@ namespace OpenGFN.Tests
                     desktopDirectoryOverride: desktopDir,
                     userHomeOverride: mockHome);
                 Assert.Equal(hitsBefore, server.RequestCount);
-
-                // On-demand Vision GGUF download into LocalAI\vision\
-                await LocalAiManager.InstallVisionModelAsync(baseDir, settings, progress: null, CancellationToken.None, httpClient: http);
-                Assert.True(LocalAiManager.IsVisionModelInstalled(baseDir));
-                Assert.Equal(visionModelBytes, File.ReadAllBytes(LocalAiManager.GetVisionModelPath(baseDir)));
-                Assert.Equal(visionMmprojBytes, File.ReadAllBytes(LocalAiManager.GetVisionMmprojPath(baseDir)));
 
                 // Health endpoint probe
                 LocalAiServerState? probed = await LocalAiManager.ProbeHealthEndpointAsync(server.BaseUrl, CancellationToken.None, http);
@@ -1501,6 +1507,7 @@ CREATE TABLE user_model (
     endpoint_types TEXT,
     context_window INTEGER,
     supports_streaming INTEGER,
+    reasoning TEXT,
     is_enabled INTEGER NOT NULL DEFAULT 1,
     is_hidden INTEGER NOT NULL DEFAULT 0,
     is_deprecated INTEGER NOT NULL DEFAULT 0,
@@ -1579,14 +1586,25 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
                     verifyDb, "SELECT endpoint_configs FROM user_provider WHERE provider_id = 'gfn-local-ai';");
                 Assert.Contains("http://127.0.0.1:8080/v1", endpointCfg);
                 Assert.Contains("openai-compatible", endpointCfg);
+                Assert.Contains("\"reasoningFormat\":{\"type\":\"openai-chat\"}", endpointCfg);
 
                 string modelName = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
-                    verifyDb, "SELECT model_id FROM user_model WHERE id = 'gfn-local-ai::Qwen3-Coder-30B-A3B';");
-                Assert.Equal("Qwen3-Coder-30B-A3B", modelName);
+                    verifyDb, "SELECT model_id FROM user_model WHERE id = 'gfn-local-ai::Qwen3.5-35B-A3B';");
+                Assert.Equal("Qwen3.5-35B-A3B", modelName);
+
+                string modelCaps = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT capabilities FROM user_model WHERE id = 'gfn-local-ai::Qwen3.5-35B-A3B';");
+                Assert.Contains("reasoning", modelCaps);
+                Assert.Contains("image-recognition", modelCaps);
+                Assert.Contains("function-call", modelCaps);
+
+                string modelReasoning = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT reasoning FROM user_model WHERE id = 'gfn-local-ai::Qwen3.5-35B-A3B';");
+                Assert.Contains("\"selectableEfforts\":[\"none\",\"low\",\"medium\",\"high\"]", modelReasoning);
 
                 string defaultModelPref = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
                     verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.default_model_id';");
-                Assert.Equal("\"gfn-local-ai::Qwen3-Coder-30B-A3B\"", defaultModelPref);
+                Assert.Equal("\"gfn-local-ai::Qwen3.5-35B-A3B\"", defaultModelPref);
 
                 string webSearchProvider = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
                     verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.web_search.default_search_keywords_provider';");
@@ -1630,17 +1648,20 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
             Directory.CreateDirectory(baseDir);
 
             Assert.Contains("abliterated", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Qwen3.5-35B-A3B", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
             Assert.EndsWith(".gguf", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(".gguf", LocalAiManager.DefaultMmprojUrl, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(
                 Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultModelFileName),
                 LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl));
-
             Assert.Equal(
-                Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.StandardModelFileName),
-                LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.StandardModelUrl));
+                Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultMmprojFileName),
+                LocalAiManager.ResolveMmprojPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl, LocalAiManager.DefaultMmprojUrl));
 
-            Assert.True(LocalAiManager.IsUsingUncensoredModel(new Settings { LocalAiModelUrl = LocalAiManager.DefaultModelUrl }));
-            Assert.False(LocalAiManager.IsUsingUncensoredModel(new Settings { LocalAiModelUrl = LocalAiManager.StandardModelUrl }));
+            // Legacy Qwen3-Coder URLs are recognized for seamless migration to single Qwen3.5 model
+            Assert.True(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.LegacyStandardQwen3CoderUrl));
+            Assert.True(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.LegacyAbliteratedQwen3CoderUrl));
+            Assert.False(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.DefaultModelUrl));
 
             // MCP port never collides with llama-server port
             Assert.Equal(8081, LocalAiManager.ClampMcpPort(8080, 8080));
@@ -1656,21 +1677,21 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
             Assert.Contains("-EncodedCommand", psi.Arguments);
             Assert.DoesNotContain("powershell.exe", psi.FileName, StringComparison.OrdinalIgnoreCase);
 
-            // Key combo parser & Vision CLI argument builder & output parser
+            // Key combo parser & multimodal Vision request builder & output parser
             List<ushort> combo = DesktopAutomationEngine.ParseKeyCombo("Ctrl+Shift+T");
             Assert.Equal(new ushort[] { 0x11, 0x10, (ushort)'T' }, combo);
 
-            string cliArgs = DesktopAutomationEngine.BuildVisionCliArguments(
-                @"I:\vision\model.gguf", @"I:\vision\mmproj.gguf", @"I:\vision\cap.png", "Find Play button", 999);
-            Assert.Contains("--mmproj", cliArgs);
-            Assert.Contains("--image", cliArgs);
-            Assert.Contains("-ngl 999", cliArgs);
-            Assert.Contains("-fa on", cliArgs);
+            string visionReqJson = DesktopAutomationEngine.BuildVisionChatRequestJson(
+                "Qwen3.5-35B-A3B", "iVBORw0KGgo=", "Find Play button");
+            Assert.Contains("\"model\":\"Qwen3.5-35B-A3B\"", visionReqJson);
+            Assert.Contains("\"reasoning_effort\":\"none\"", visionReqJson);
+            Assert.Contains("\"enable_thinking\":false", visionReqJson);
+            Assert.Contains("data:image/png;base64,iVBORw0KGgo=", visionReqJson);
 
             VisionInspectResult parsedVision = DesktopAutomationEngine.ParseVisionOutput(
                 "```json\n{\"summary\":\"Steam launcher\",\"elements\":[{\"label\":\"Play\",\"type\":\"button\",\"x\":100,\"y\":50}]}\n```",
                 new ScreenBounds { X = 200, Y = 100, Width = 800, Height = 600 },
-                "Qwen2.5-VL-3B");
+                "Qwen3.5-35B-A3B");
             Assert.Equal("Steam launcher", parsedVision.Summary);
             Assert.Single(parsedVision.Elements);
             Assert.Equal(300, parsedVision.Elements[0].X); // 200 + 100 screen offset

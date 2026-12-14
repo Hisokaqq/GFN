@@ -23,7 +23,7 @@ namespace OpenGFN.Core
         };
 
         [DataMember(Name = "settingsSchemaVersion")]
-        public int SettingsSchemaVersion { get; set; } = 6;
+        public int SettingsSchemaVersion { get; set; } = 7;
 
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
@@ -138,14 +138,11 @@ namespace OpenGFN.Core
         [DataMember(Name = "localAiModelUrl")]
         public string LocalAiModelUrl { get; set; } = LocalAiManager.DefaultModelUrl;
 
+        [DataMember(Name = "localAiMmprojUrl")]
+        public string LocalAiMmprojUrl { get; set; } = LocalAiManager.DefaultMmprojUrl;
+
         [DataMember(Name = "localAiModelPath")]
         public string LocalAiModelPath { get; set; } = string.Empty;
-
-        [DataMember(Name = "localAiVisionModelUrl")]
-        public string LocalAiVisionModelUrl { get; set; } = LocalAiManager.DefaultVisionModelUrl;
-
-        [DataMember(Name = "localAiVisionMmprojUrl")]
-        public string LocalAiVisionMmprojUrl { get; set; } = LocalAiManager.DefaultVisionMmprojUrl;
 
         [DataMember(Name = "localAiSystemPrompt")]
         public string LocalAiSystemPrompt { get; set; } = LocalAiManager.DefaultSystemPrompt;
@@ -185,9 +182,8 @@ namespace OpenGFN.Core
             LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
             LocalAiChatAppUrl = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
             LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
+            LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
             LocalAiModelPath = string.Empty;
-            LocalAiVisionModelUrl = LocalAiManager.DefaultVisionModelUrl;
-            LocalAiVisionMmprojUrl = LocalAiManager.DefaultVisionMmprojUrl;
             LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt;
         }
 
@@ -265,6 +261,19 @@ namespace OpenGFN.Core
                 changed = true;
             }
 
+            if (loaded.SettingsSchemaVersion < 7)
+            {
+                // Migrate legacy dual/Qwen3-Coder URLs to the single unrestricted Qwen3.5-35B-A3B (Thinking + Vision) model
+                if (string.IsNullOrWhiteSpace(loaded.LocalAiModelPath) &&
+                    (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl) || LocalAiManager.IsLegacyDefaultModelUrl(loaded.LocalAiModelUrl)))
+                {
+                    loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
+                    loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
+                }
+                loaded.SettingsSchemaVersion = 7;
+                changed = true;
+            }
+
             if (loaded.GoogleDriveExtraFolders == null)
             {
                 loaded.GoogleDriveExtraFolders = new List<string>();
@@ -329,17 +338,15 @@ namespace OpenGFN.Core
             if (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl))
             { loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl; changed = true; }
 
+            if (loaded.LocalAiMmprojUrl == null)
+            { loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl; changed = true; }
+
             if (loaded.LocalAiModelPath == null)
             { loaded.LocalAiModelPath = string.Empty; changed = true; }
 
-            if (string.IsNullOrWhiteSpace(loaded.LocalAiVisionModelUrl))
-            { loaded.LocalAiVisionModelUrl = LocalAiManager.DefaultVisionModelUrl; changed = true; }
-
-            if (string.IsNullOrWhiteSpace(loaded.LocalAiVisionMmprojUrl))
-            { loaded.LocalAiVisionMmprojUrl = LocalAiManager.DefaultVisionMmprojUrl; changed = true; }
-
             if (loaded.LocalAiSystemPrompt == null ||
-                string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousDefaultSystemPrompt, StringComparison.Ordinal))
+                string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousDefaultSystemPrompt, StringComparison.Ordinal) ||
+                string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousV2SystemPrompt, StringComparison.Ordinal))
             { loaded.LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt; changed = true; }
 
             if (changed)

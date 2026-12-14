@@ -233,7 +233,9 @@ namespace OpenGFN.AI
                     ["apiKey"] = "local-no-key",
                     ["modelId"] = modelAlias,
                     ["uniqueModelId"] = BuildUniqueModelId(modelAlias),
-                    ["contextWindow"] = LocalAiManager.ClampContextSize(s.LocalAiContextSize)
+                    ["contextWindow"] = LocalAiManager.ClampContextSize(s.LocalAiContextSize),
+                    ["capabilities"] = new List<object> { "function-call", "reasoning", "image-recognition" },
+                    ["thinkingModes"] = new List<object> { "none", "low", "medium", "high" }
                 },
                 ["systemPrompt"] = s.LocalAiSystemPrompt ?? LocalAiManager.DefaultSystemPrompt,
                 ["webSearch"] = new Dictionary<string, object>
@@ -312,8 +314,27 @@ namespace OpenGFN.AI
                 ["openai-chat-completions"] = new Dictionary<string, object>
                 {
                     ["adapterFamily"] = "openai-compatible",
-                    ["baseUrl"] = apiUrl
+                    ["baseUrl"] = apiUrl,
+                    ["reasoningFormat"] = new Dictionary<string, object>
+                    {
+                        ["type"] = "openai-chat"
+                    }
                 }
+            });
+
+            string reasoningConfigJson = MiniJson.Serialize(new Dictionary<string, object>
+            {
+                ["controls"] = new List<object>
+                {
+                    new Dictionary<string, object>
+                    {
+                        ["kind"] = "effort",
+                        ["values"] = new List<object> { "none", "low", "medium", "high" },
+                        ["default"] = "medium"
+                    }
+                },
+                ["selectableEfforts"] = new List<object> { "none", "low", "medium", "high" },
+                ["defaultEffort"] = "medium"
             });
 
             string apiKeysJson = MiniJson.Serialize(new List<object>
@@ -342,7 +363,7 @@ namespace OpenGFN.AI
                 ["maxTokens"] = 8192,
                 ["enableMaxTokens"] = false,
                 ["streamOutput"] = true,
-                ["reasoning_effort"] = "default",
+                ["reasoning_effort"] = "medium",
                 ["mcpMode"] = "auto",
                 ["maxToolCalls"] = 100,
                 ["enableMaxToolCalls"] = true,
@@ -392,31 +413,39 @@ ON CONFLICT(provider_id) DO UPDATE SET
     updated_at = excluded.updated_at;";
                     NativeSqlite.ExecuteOrThrow(db, upsertProviderSql);
 
-                    // 2. Upsert Qwen3-Coder-30B-A3B model with function-call capability and configured context window
+                    // 2. Upsert single unrestricted model (Thinking Off/Low/Medium/High + Vision + Function Calling)
+                    //    and remove any older legacy model entries under our local provider so strictly ONE model is listed.
                     string upsertModelSql = $@"
 INSERT INTO user_model (
     id, provider_id, model_id, preset_model_id, name, ""group"",
     capabilities, input_modalities, input_modalities_explicit, output_modalities,
-    endpoint_types, context_window, supports_streaming,
+    endpoint_types, context_window, supports_streaming, reasoning,
     is_enabled, is_hidden, is_deprecated, order_key, created_at, updated_at
 ) VALUES (
     {SqlStr(uniqueModelId)}, {SqlStr(ProviderId)}, {SqlStr(modelAlias)}, NULL,
-    {SqlStr(modelAlias + " (Local CUDA)")}, 'Local CUDA',
-    '[""function-call""]', '[""text""]', 1, '[""text""]',
-    '[""openai-chat-completions""]', {ctxSize}, 1,
+    {SqlStr(modelAlias + " (Unrestricted • Thinking + Vision)")}, 'Local CUDA',
+    '[""function-call"",""reasoning"",""image-recognition""]', '[""text"",""image""]', 1, '[""text""]',
+    '[""openai-chat-completions""]', {ctxSize}, 1, {SqlStr(reasoningConfigJson)},
     1, 0, 0, 'a0', {nowMs}, {nowMs}
 )
 ON CONFLICT(id) DO UPDATE SET
     name = excluded.name,
     capabilities = excluded.capabilities,
+    input_modalities = excluded.input_modalities,
+    input_modalities_explicit = 1,
     endpoint_types = excluded.endpoint_types,
     context_window = excluded.context_window,
     supports_streaming = 1,
+    reasoning = excluded.reasoning,
     is_enabled = 1,
     is_hidden = 0,
     is_deprecated = 0,
     updated_at = excluded.updated_at;";
                     NativeSqlite.ExecuteOrThrow(db, upsertModelSql);
+
+                    NativeSqlite.Execute(
+                        db,
+                        $"DELETE FROM user_model WHERE provider_id = {SqlStr(ProviderId)} AND id != {SqlStr(uniqueModelId)};");
 
                     // 3. Configure preferences: default model, skip cloud onboarding, DuckDuckGo auto + manual Web Search
                     UpsertPreference(db, "chat.default_model_id", MiniJson.Serialize(uniqueModelId), nowMs);

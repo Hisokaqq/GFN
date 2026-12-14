@@ -257,7 +257,7 @@ namespace OpenGFN.AI
                     ["desktopControlEnabled"] = cfg.DesktopControlEnabled,
                     ["fullAuto"] = cfg.DesktopControlFullAuto,
                     ["emergencyStopActive"] = DesktopAutomationEngine.IsEmergencyStopActive,
-                    ["visionInstalled"] = LocalAiManager.IsVisionModelInstalled(_baseDirectory)
+                    ["visionReady"] = LocalAiManager.IsVisionProjectorPresent(_baseDirectory)
                 }).ConfigureAwait(false);
                 return;
             }
@@ -640,7 +640,7 @@ namespace OpenGFN.AI
 
                 tools.Add(ToolSchema(
                     "vision_inspect",
-                    "Tier 2 Visual Fallback (Icons/Graphics): capture a window or full screen and run portable Vision GGUF (Qwen2.5-VL-3B via llama-mtmd-cli) to identify icons, graphics, and clickable (x, y) coordinates.",
+                    "Tier 2 Visual Fallback (Icons/Graphics): capture a window or full screen and inspect it using the live multimodal Qwen3.5 model on llama-server to locate icons, graphics, and clickable (x, y) coordinates.",
                     new Dictionary<string, object>
                     {
                         ["prompt"] = Prop("string", "What to look for or locate on screen."),
