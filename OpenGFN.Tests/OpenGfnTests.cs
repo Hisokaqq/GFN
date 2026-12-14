@@ -368,11 +368,22 @@ namespace OpenGFN.Tests
             Assert.Equal(SessionHotkeyAction.None,
                 HotkeyService.ClassifyKeyDown(0x09, ctrlDown: false, altDown: true, shiftDown: false, winDown: true));
 
-            // Alt key helper
+            // Alt & Ctrl key release helpers for unified Alt+Tab / Ctrl+Tab switcher
             Assert.True(HotkeyService.IsAltKey(0x12)); // VK_MENU
             Assert.True(HotkeyService.IsAltKey(0xA4)); // VK_LMENU
             Assert.True(HotkeyService.IsAltKey(0xA5)); // VK_RMENU
             Assert.False(HotkeyService.IsAltKey(0x09)); // VK_TAB
+
+            Assert.True(HotkeyService.IsCtrlKey(0x11)); // VK_CONTROL
+            Assert.True(HotkeyService.IsCtrlKey(0xA2)); // VK_LCONTROL
+            Assert.True(HotkeyService.IsCtrlKey(0xA3)); // VK_RCONTROL
+            Assert.False(HotkeyService.IsCtrlKey(0x12));
+
+            Assert.True(HotkeyService.IsReleaseForActiveSwitcher(SwitcherModifier.Alt, 0xA4));
+            Assert.False(HotkeyService.IsReleaseForActiveSwitcher(SwitcherModifier.Alt, 0xA2));
+            Assert.True(HotkeyService.IsReleaseForActiveSwitcher(SwitcherModifier.Ctrl, 0xA2));
+            Assert.False(HotkeyService.IsReleaseForActiveSwitcher(SwitcherModifier.Ctrl, 0xA4));
+            Assert.False(HotkeyService.IsReleaseForActiveSwitcher(SwitcherModifier.None, 0xA4));
         }
 
         [Fact]
@@ -422,6 +433,10 @@ namespace OpenGFN.Tests
 
             // Zero-size non-minimized helper window is excluded
             Assert.False(HotkeyService.ShouldIncludeWindow("HelperWnd", "Helper", true, false, false, 0, 0, 0));
+
+            // Owned dialog of a visible titled app window is excluded unless WS_EX_APPWINDOW is set
+            Assert.False(HotkeyService.ShouldIncludeWindow("#32770", "Find & Replace", true, false, false, 0, 400, 200, hasVisibleTitledOwner: true));
+            Assert.True(HotkeyService.ShouldIncludeWindow("AppChild", "Detached Window", true, false, false, NativeMethods.WS_EX_APPWINDOW, 400, 200, hasVisibleTitledOwner: true));
 
             // Desktop shell & GFN system windows are excluded
             Assert.False(HotkeyService.ShouldIncludeWindow("Progman", "Program Manager", true, false, false, 0, 1920, 1080));

@@ -12,45 +12,42 @@ using OpenGFN.Core;
 
 namespace OpenGFN.Desktop
 {
-    internal sealed class SwitcherWindowItem : IDisposable
+    internal sealed class SwitcherWindowItem
     {
         public IntPtr Hwnd { get; set; }
         public string Title { get; set; }
         public string ProcessName { get; set; }
         public bool IsMinimized { get; set; }
         public Bitmap IconBitmap { get; set; }
-
-        public void Dispose()
-        {
-            if (IconBitmap != null)
-            {
-                IconBitmap.Dispose();
-                IconBitmap = null;
-            }
-        }
     }
 
     /// <summary>
-    /// Dedicated STA UI host for the Alt+Tab window-switcher overlay.
+    /// Dedicated STA UI host for the Alt+Tab / Ctrl+Tab window-switcher overlay.
     /// Runs on its own STA thread separate from the WH_KEYBOARD_LL hook thread so
-    /// window enumeration, icon extraction, and GDI+ painting can never block the
+    /// window enumeration, icon extraction, and GDI+ painting never block the
     /// low-level keyboard hook or trigger Windows' LowLevelHooksTimeout.
     /// </summary>
     internal sealed class WindowSwitcherController : IDisposable
     {
         private readonly Action _onSessionClosed;
+        private readonly Func<bool> _isModifierHeldByHook;
         private readonly ManualResetEventSlim _ready = new ManualResetEventSlim(false);
         private Thread _uiThread;
         private ApplicationContext _uiContext;
         private WindowSwitcherForm _form;
+        private IntPtr _overlayHandle;
         private volatile bool _disposed;
 
-        public WindowSwitcherController(Action onSessionClosed)
+        public WindowSwitcherController(Action onSessionClosed, Func<bool> isModifierHeldByHook)
         {
             _onSessionClosed = onSessionClosed;
+            _isModifierHeldByHook = isModifierHeldByHook;
         }
 
-        public IntPtr OverlayHandle => _form != null && !_form.IsDisposed ? _form.Handle : IntPtr.Zero;
+        /// <summary>
+        /// Thread-safe cached HWND of the overlay form (never performs cross-thread Control.Handle access).
+        /// </summary>
+        public IntPtr OverlayHandle => _overlayHandle;
 
         public void Start()
         {
@@ -60,7 +57,7 @@ namespace OpenGFN.Desktop
             _uiThread = new Thread(RunUiLoop)
             {
                 IsBackground = true,
-                Name = "GFN Unchained Alt-Tab UI"
+                Name = "GFN Unchained Window Switcher UI"
             };
             _uiThread.SetApartmentState(ApartmentState.STA);
             _uiThread.Start();
@@ -72,20 +69,21 @@ namespace OpenGFN.Desktop
             try
             {
                 Application.EnableVisualStyles();
-                _form = new WindowSwitcherForm(HandleUserSessionClosed);
-                // Force handle creation so BeginInvoke works immediately from the hook thread.
-                IntPtr _ = _form.Handle;
+                _form = new WindowSwitcherForm(HandleUserSessionClosed, _isModifierHeldByHook);
+                // Force handle creation on the UI thread and cache it for lock-free reads from the hook thread.
+                _overlayHandle = _form.Handle;
                 _uiContext = new ApplicationContext();
                 _ready.Set();
                 Application.Run(_uiContext);
             }
             catch (Exception ex)
             {
-                Logger.Warn($"Alt-Tab switcher UI thread failed: {ex.Message}");
+                Logger.Warn($"Window switcher UI thread failed: {ex.Message}");
                 _ready.Set();
             }
             finally
             {
+                _overlayHandle = IntPtr.Zero;
                 if (_form != null && !_form.IsDisposed)
                 {
                     try { _form.Dispose(); } catch { }
@@ -98,9 +96,9 @@ namespace OpenGFN.Desktop
             _onSessionClosed?.Invoke();
         }
 
-        public void PostStep(bool reverse)
+        public void PostStep(bool reverse, string triggerLabel)
         {
-            PostToUi(() => _form.Step(reverse));
+            PostToUi(() => _form.Step(reverse, triggerLabel));
         }
 
         public void PostCommit()
@@ -119,7 +117,7 @@ namespace OpenGFN.Desktop
                 return;
 
             WindowSwitcherForm form = _form;
-            if (form == null || form.IsDisposed || !form.IsHandleCreated)
+            if (form == null || form.IsDisposed || _overlayHandle == IntPtr.Zero)
                 return;
 
             try
@@ -149,19 +147,16 @@ namespace OpenGFN.Desktop
     }
 
     /// <summary>
-    /// Borderless, dark obsidian/emerald WinForms Alt+Tab window-switcher overlay.
-    /// Styled to match GFN Unchained Control Hub and designed for non-admin GFN VMs.
+    /// Borderless, solid dark obsidian/emerald WinForms window-switcher overlay for Alt+Tab and Ctrl+Tab.
+    /// Avoids WS_EX_LAYERED / Opacity transparency quirks on GeForce NOW's virtual display encoder and
+    /// activates on top of open windows so the overlay is always visible and foreground handoff succeeds.
     /// </summary>
     internal sealed class WindowSwitcherForm : Form
     {
-        private const int VK_MENU = 0x12;
-        private const int VK_LMENU = 0xA4;
-        private const int VK_RMENU = 0xA5;
-
         private const int MaxColumns = 6;
         private const int MaxVisibleRows = 3;
-        private const int TileWidth = 152;
-        private const int TileHeight = 112;
+        private const int TileWidth = 156;
+        private const int TileHeight = 114;
         private const int TileGap = 12;
         private const int OuterPadding = 20;
         private const int HeaderHeight = 36;
@@ -169,28 +164,35 @@ namespace OpenGFN.Desktop
         private const int IconSize = 40;
 
         private static readonly Color BgDark = Color.FromArgb(13, 17, 23);
-        private static readonly Color BorderColor = Color.FromArgb(48, 62, 82);
+        private static readonly Color BorderColor = Color.FromArgb(52, 68, 90);
         private static readonly Color CardBg = Color.FromArgb(24, 32, 44);
         private static readonly Color CardHoverBg = Color.FromArgb(30, 41, 56);
-        private static readonly Color CardSelectedBg = Color.FromArgb(18, 48, 42);
+        private static readonly Color CardSelectedBg = Color.FromArgb(18, 52, 44);
         private static readonly Color Emerald = Color.FromArgb(16, 185, 129);
         private static readonly Color EmeraldSoft = Color.FromArgb(52, 211, 153);
         private static readonly Color TextPrimary = Color.FromArgb(241, 245, 249);
         private static readonly Color TextMuted = Color.FromArgb(148, 163, 184);
 
         private readonly Action _onSessionClosed;
-        private readonly System.Windows.Forms.Timer _altWatchdog;
+        private readonly Func<bool> _isModifierHeldByHook;
+        private readonly System.Windows.Forms.Timer _safetyTimer;
         private readonly List<SwitcherWindowItem> _items = new List<SwitcherWindowItem>();
         private readonly List<Rectangle> _tileRects = new List<Rectangle>();
         private readonly List<int> _tileItemIndices = new List<int>();
+        private readonly Dictionary<IntPtr, Bitmap> _iconCache = new Dictionary<IntPtr, Bitmap>();
 
+        private IntPtr _previousForeground;
         private int _selectedIndex = -1;
         private int _hoverIndex = -1;
         private bool _sessionOpen;
+        private int _sessionGeneration;
+        private int _diagnosticLogCount;
+        private string _activeTriggerLabel = "Alt+Tab";
 
-        public WindowSwitcherForm(Action onSessionClosed)
+        public WindowSwitcherForm(Action onSessionClosed, Func<bool> isModifierHeldByHook)
         {
             _onSessionClosed = onSessionClosed;
+            _isModifierHeldByHook = isModifierHeldByHook;
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -198,8 +200,9 @@ namespace OpenGFN.Desktop
             TopMost = true;
             DoubleBuffered = true;
             BackColor = BgDark;
-            Opacity = 0.96;
-            Size = new Size(400, 220);
+            // Solid opaque window (no WS_EX_LAYERED) so NVFBC / DXGI capture on GFN always renders it reliably.
+            Opacity = 1.0;
+            Size = new Size(420, 220);
 
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint |
@@ -208,11 +211,11 @@ namespace OpenGFN.Desktop
                 ControlStyles.ResizeRedraw,
                 true);
 
-            _altWatchdog = new System.Windows.Forms.Timer { Interval = 100 };
-            _altWatchdog.Tick += OnAltWatchdogTick;
+            // Lightweight failsafe timer: only commits if the hook itself already reported modifier release
+            // (never polls GetAsyncKeyState directly, avoiding premature closure on GFN virtual input drivers).
+            _safetyTimer = new System.Windows.Forms.Timer { Interval = 200 };
+            _safetyTimer.Tick += OnSafetyTimerTick;
         }
-
-        protected override bool ShowWithoutActivation => true;
 
         protected override CreateParams CreateParams
         {
@@ -220,17 +223,16 @@ namespace OpenGFN.Desktop
             {
                 CreateParams cp = base.CreateParams;
                 cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW |
-                              NativeMethods.WS_EX_TOPMOST |
-                              NativeMethods.WS_EX_NOACTIVATE;
+                              NativeMethods.WS_EX_TOPMOST;
                 return cp;
             }
         }
 
-        public void Step(bool reverse)
+        public void Step(bool reverse, string triggerLabel)
         {
             if (!_sessionOpen)
             {
-                BeginSession(reverse);
+                BeginSession(reverse, triggerLabel);
                 return;
             }
 
@@ -260,11 +262,16 @@ namespace OpenGFN.Desktop
             CloseOverlay(activateSelected: false);
         }
 
-        private void BeginSession(bool reverse)
+        private void BeginSession(bool reverse, string triggerLabel)
         {
-            ClearItems();
+            _items.Clear();
+            _tileRects.Clear();
+            _tileItemIndices.Clear();
+            _activeTriggerLabel = string.IsNullOrEmpty(triggerLabel) ? "Alt+Tab" : triggerLabel;
 
             IntPtr fg = NativeMethods.GetForegroundWindow();
+            _previousForeground = fg != Handle ? fg : IntPtr.Zero;
+
             List<HotkeyService.SwitchableWindowInfo> rawWindows = HotkeyService.EnumSwitchableWindows(Handle);
             if (rawWindows.Count == 0)
             {
@@ -272,29 +279,135 @@ namespace OpenGFN.Desktop
                 return;
             }
 
+            PruneDeadIconCacheEntries();
+
+            var missingIconHwnds = new List<IntPtr>();
             foreach (HotkeyService.SwitchableWindowInfo win in rawWindows)
             {
+                _iconCache.TryGetValue(win.Hwnd, out Bitmap cachedIcon);
+                if (cachedIcon == null)
+                    missingIconHwnds.Add(win.Hwnd);
+
                 _items.Add(new SwitcherWindowItem
                 {
                     Hwnd = win.Hwnd,
                     Title = win.Title,
                     ProcessName = GetProcessDisplayName(win.Hwnd),
                     IsMinimized = win.IsMinimized,
-                    IconBitmap = TryExtractWindowIconBitmap(win.Hwnd)
+                    IconBitmap = cachedIcon
                 });
+            }
+
+            if (_diagnosticLogCount < 10)
+            {
+                _diagnosticLogCount++;
+                var names = new StringBuilder();
+                for (int i = 0; i < Math.Min(_items.Count, 8); i++)
+                {
+                    if (i > 0) names.Append(", ");
+                    names.Append(_items[i].Title);
+                }
+                Logger.Info($"WindowSwitcher ({_activeTriggerLabel}): {_items.Count} open window(s) [{names}]");
             }
 
             var hwnds = new List<IntPtr>(_items.Count);
             for (int i = 0; i < _items.Count; i++)
                 hwnds.Add(_items[i].Hwnd);
 
-            int fgIndex = FindForegroundIndex(hwnds, fg);
+            int fgIndex = FindForegroundIndex(hwnds, _previousForeground);
             _selectedIndex = HotkeyService.ComputeInitialSwitcherIndex(_items.Count, fgIndex, reverse);
             _hoverIndex = -1;
             _sessionOpen = true;
+            int generation = ++_sessionGeneration;
 
+            // Show and synchronously paint immediately (<5ms) before fetching any uncached icons.
             UpdateLayoutAndShow();
-            _altWatchdog.Start();
+            _safetyTimer.Start();
+
+            if (missingIconHwnds.Count > 0)
+            {
+                LoadIconsAsync(missingIconHwnds, generation);
+            }
+        }
+
+        private void LoadIconsAsync(List<IntPtr> hwnds, int generation)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                var loaded = new List<KeyValuePair<IntPtr, Bitmap>>(hwnds.Count);
+                foreach (IntPtr hWnd in hwnds)
+                {
+                    if (Volatile.Read(ref _sessionGeneration) != generation)
+                    {
+                        foreach (var kv in loaded)
+                            kv.Value?.Dispose();
+                        return;
+                    }
+
+                    Bitmap bmp = TryExtractWindowIconBitmap(hWnd);
+                    if (bmp != null)
+                        loaded.Add(new KeyValuePair<IntPtr, Bitmap>(hWnd, bmp));
+                }
+
+                if (loaded.Count == 0)
+                    return;
+
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated)
+                    {
+                        foreach (var kv in loaded)
+                            kv.Value?.Dispose();
+                        return;
+                    }
+
+                    BeginInvoke((Action)(() =>
+                    {
+                        foreach (var kv in loaded)
+                        {
+                            if (_iconCache.TryGetValue(kv.Key, out Bitmap oldBmp))
+                                oldBmp?.Dispose();
+                            _iconCache[kv.Key] = kv.Value;
+                        }
+
+                        if (_sessionOpen && _sessionGeneration == generation)
+                        {
+                            for (int i = 0; i < _items.Count; i++)
+                            {
+                                if (_iconCache.TryGetValue(_items[i].Hwnd, out Bitmap bmp))
+                                    _items[i].IconBitmap = bmp;
+                            }
+                            Invalidate();
+                            Update();
+                        }
+                    }));
+                }
+                catch
+                {
+                    foreach (var kv in loaded)
+                        kv.Value?.Dispose();
+                }
+            });
+        }
+
+        private void PruneDeadIconCacheEntries()
+        {
+            if (_iconCache.Count == 0)
+                return;
+
+            var dead = new List<IntPtr>();
+            foreach (IntPtr h in _iconCache.Keys)
+            {
+                if (!NativeMethods.IsWindow(h))
+                    dead.Add(h);
+            }
+
+            foreach (IntPtr h in dead)
+            {
+                if (_iconCache.TryGetValue(h, out Bitmap bmp))
+                    bmp?.Dispose();
+                _iconCache.Remove(h);
+            }
         }
 
         private static int FindForegroundIndex(List<IntPtr> hwnds, IntPtr fg)
@@ -327,33 +440,38 @@ namespace OpenGFN.Desktop
 
         private void CloseOverlay(bool activateSelected)
         {
-            _altWatchdog.Stop();
+            _safetyTimer.Stop();
 
             IntPtr target = IntPtr.Zero;
             if (activateSelected && _selectedIndex >= 0 && _selectedIndex < _items.Count)
                 target = _items[_selectedIndex].Hwnd;
+            else if (!activateSelected && _previousForeground != IntPtr.Zero && NativeMethods.IsWindow(_previousForeground))
+                target = _previousForeground;
 
             _sessionOpen = false;
             _selectedIndex = -1;
             _hoverIndex = -1;
+            _previousForeground = IntPtr.Zero;
 
             if (Visible)
                 Hide();
 
-            ClearItems();
+            _items.Clear();
+            _tileRects.Clear();
+            _tileItemIndices.Clear();
             _onSessionClosed?.Invoke();
 
-            if (target != IntPtr.Zero)
+            if (target != IntPtr.Zero && target != Handle)
             {
                 HotkeyService.ActivateWindow(target);
             }
         }
 
-        private void OnAltWatchdogTick(object sender, EventArgs e)
+        private void OnSafetyTimerTick(object sender, EventArgs e)
         {
             if (!_sessionOpen)
             {
-                _altWatchdog.Stop();
+                _safetyTimer.Stop();
                 return;
             }
 
@@ -363,10 +481,7 @@ namespace OpenGFN.Desktop
                 return;
             }
 
-            bool altDown = (NativeMethods.GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
-                           (NativeMethods.GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 ||
-                           (NativeMethods.GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
-            if (!altDown)
+            if (_isModifierHeldByHook != null && !_isModifierHeldByHook())
             {
                 CloseOverlay(activateSelected: true);
             }
@@ -391,15 +506,18 @@ namespace OpenGFN.Desktop
                 y,
                 desiredSize.Width,
                 desiredSize.Height,
-                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+                NativeMethods.SWP_SHOWWINDOW);
 
+            HotkeyService.ActivateWindow(Handle);
             Invalidate();
+            Update();
         }
 
         private void UpdateLayoutAndRepaint()
         {
             ComputeGeometry(out _);
             Invalidate();
+            Update();
         }
 
         private void ComputeGeometry(out Size formSize)
@@ -427,7 +545,7 @@ namespace OpenGFN.Desktop
             int gridWidth = cols * TileWidth + (cols - 1) * TileGap;
             int gridHeight = rows * TileHeight + (rows - 1) * TileGap;
 
-            int minWidth = 380;
+            int minWidth = 400;
             int width = Math.Max(minWidth, OuterPadding * 2 + gridWidth);
             int height = OuterPadding * 2 + HeaderHeight + gridHeight + FooterHeight;
             formSize = new Size(width, height);
@@ -494,9 +612,9 @@ namespace OpenGFN.Desktop
             {
                 g.FillRectangle(bgBrush, ClientRectangle);
             }
-            using (var borderPen = new Pen(BorderColor, 1.5f))
+            using (var borderPen = new Pen(BorderColor, 2f))
             {
-                g.DrawRectangle(borderPen, 0.5f, 0.5f, Width - 2f, Height - 2f);
+                g.DrawRectangle(borderPen, 1f, 1f, Width - 3f, Height - 3f);
             }
 
             // Header bar: emerald status dot + title + shortcut hint
@@ -515,7 +633,7 @@ namespace OpenGFN.Desktop
 
                 string hint = "Tab / Shift+Tab  •  Esc Cancel";
                 SizeF hintSize = g.MeasureString(hint, hintFont);
-                if (Width - OuterPadding * 2 > hintSize.Width + 210)
+                if (Width - OuterPadding * 2 > hintSize.Width + 220)
                 {
                     g.DrawString(hint, hintFont, mutedBrush, Width - OuterPadding - hintSize.Width, OuterPadding + 4);
                 }
@@ -582,7 +700,7 @@ namespace OpenGFN.Desktop
                         var badgeRect = new Rectangle(iconX, iconY, IconSize, IconSize);
                         using (GraphicsPath badgePath = CreateRoundedRectPath(badgeRect, 8))
                         using (var badgeBrush = new SolidBrush(Color.FromArgb(30, 41, 59)))
-                        using (var badgePen = new Pen(Color.FromArgb(60, 16, 185, 129), 1f))
+                        using (var badgePen = new Pen(Color.FromArgb(75, 16, 185, 129), 1f))
                         {
                             g.FillPath(badgeBrush, badgePath);
                             g.DrawPath(badgePen, badgePath);
@@ -724,7 +842,7 @@ namespace OpenGFN.Desktop
                     (IntPtr)NativeMethods.ICON_BIG,
                     IntPtr.Zero,
                     NativeMethods.SMTO_ABORTIFHUNG,
-                    50,
+                    40,
                     out hIcon) != IntPtr.Zero && hIcon != IntPtr.Zero)
             {
                 return hIcon;
@@ -736,7 +854,7 @@ namespace OpenGFN.Desktop
                     (IntPtr)NativeMethods.ICON_SMALL2,
                     IntPtr.Zero,
                     NativeMethods.SMTO_ABORTIFHUNG,
-                    50,
+                    40,
                     out hIcon) != IntPtr.Zero && hIcon != IntPtr.Zero)
             {
                 return hIcon;
@@ -748,7 +866,7 @@ namespace OpenGFN.Desktop
                     (IntPtr)NativeMethods.ICON_SMALL,
                     IntPtr.Zero,
                     NativeMethods.SMTO_ABORTIFHUNG,
-                    50,
+                    40,
                     out hIcon) != IntPtr.Zero && hIcon != IntPtr.Zero)
             {
                 return hIcon;
@@ -761,22 +879,23 @@ namespace OpenGFN.Desktop
             return NativeMethods.GetClassLongPtr(hWnd, NativeMethods.GCLP_HICONSM);
         }
 
-        private void ClearItems()
+        private void ClearIconCache()
         {
-            foreach (SwitcherWindowItem item in _items)
-                item.Dispose();
-            _items.Clear();
-            _tileRects.Clear();
-            _tileItemIndices.Clear();
+            foreach (Bitmap bmp in _iconCache.Values)
+                bmp?.Dispose();
+            _iconCache.Clear();
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                _altWatchdog?.Stop();
-                _altWatchdog?.Dispose();
-                ClearItems();
+                _safetyTimer?.Stop();
+                _safetyTimer?.Dispose();
+                _items.Clear();
+                _tileRects.Clear();
+                _tileItemIndices.Clear();
+                ClearIconCache();
             }
             base.Dispose(disposing);
         }

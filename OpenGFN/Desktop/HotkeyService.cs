@@ -23,14 +23,21 @@ namespace OpenGFN.Desktop
         AltTabPrevious
     }
 
+    internal enum SwitcherModifier
+    {
+        None = 0,
+        Alt = 1,
+        Ctrl = 2
+    }
+
     /// <summary>
     /// Built-in low-level keyboard remapper replacing SalsaNOW's 4 helper binaries
     /// (ctrl_tab.exe, ToggleDesktop.exe, CtrlF4.exe, WindowsMenuToggle.exe) plus
-    /// native-feel dark WinForms Alt+Tab window switcher and Local AI Emergency Stop:
+    /// native-feel dark WinForms Alt+Tab / Ctrl+Tab window switcher and Local AI Emergency Stop:
     /// - Alt + Tab        -> Open dark window-switcher overlay && cycle forward (Shift = reverse)
+    /// - Ctrl + Tab       -> Open dark window-switcher overlay && cycle forward (Shift = reverse while open)
     /// - Ctrl + F4        -> Close active window (Alt + F4 replacement)
     /// - Ctrl + L         -> Show / Toggle Desktop (Win + D replacement)
-    /// - Ctrl + Tab       -> Cycle visible top-level windows immediately
     /// - Ctrl + Win       -> Open Start Menu (Win key replacement)
     /// - Ctrl + Alt + Esc -> Emergency Stop Local AI Desktop GUI automation && disable Full Auto
     /// </summary>
@@ -57,6 +64,8 @@ namespace OpenGFN.Desktop
         private const int VK_LWIN = 0x5B;
         private const int VK_RWIN = 0x5C;
         private const int VK_F4 = 0x73;
+        private const int VK_LCONTROL = 0xA2;
+        private const int VK_RCONTROL = 0xA3;
         private const int VK_LMENU = 0xA4;
         private const int VK_RMENU = 0xA5;
 
@@ -96,7 +105,7 @@ namespace OpenGFN.Desktop
         private NativeMethods.LowLevelKeyboardProc _procDelegate;
         private ApplicationContext _appContext;
         private WindowSwitcherController _switcherController;
-        private volatile bool _altTabSessionActive;
+        private volatile int _activeSwitcherModifier;
 #endif
 
         public void Start()
@@ -107,7 +116,9 @@ namespace OpenGFN.Desktop
 
             if (!_emergencyStopOnly)
             {
-                _switcherController = new WindowSwitcherController(() => _altTabSessionActive = false);
+                _switcherController = new WindowSwitcherController(
+                    onSessionClosed: () => _activeSwitcherModifier = (int)SwitcherModifier.None,
+                    isModifierHeldByHook: () => _activeSwitcherModifier != (int)SwitcherModifier.None);
                 _switcherController.Start();
             }
 
@@ -175,6 +186,26 @@ namespace OpenGFN.Desktop
         }
 
         /// <summary>
+        /// Returns true if vkCode corresponds to any Control key (VK_CONTROL, VK_LCONTROL, VK_RCONTROL).
+        /// </summary>
+        public static bool IsCtrlKey(uint vkCode)
+        {
+            return vkCode == VK_CONTROL || vkCode == VK_LCONTROL || vkCode == VK_RCONTROL;
+        }
+
+        /// <summary>
+        /// Returns true when releasing vkCode should commit the active switcher session.
+        /// </summary>
+        public static bool IsReleaseForActiveSwitcher(SwitcherModifier activeModifier, uint vkCode)
+        {
+            if (activeModifier == SwitcherModifier.Alt)
+                return IsAltKey(vkCode);
+            if (activeModifier == SwitcherModifier.Ctrl)
+                return IsCtrlKey(vkCode);
+            return false;
+        }
+
+        /// <summary>
         /// Pure selection helper for the first Alt+Tab / Ctrl+Tab press.
         /// </summary>
         public static int ComputeInitialSwitcherIndex(int windowCount, int foregroundIndex, bool reverse)
@@ -221,7 +252,8 @@ namespace OpenGFN.Desktop
             bool isCloaked,
             long exStyle,
             int width,
-            int height)
+            int height,
+            bool hasVisibleTitledOwner = false)
         {
             if (!isVisible || isCloaked)
                 return false;
@@ -243,6 +275,11 @@ namespace OpenGFN.Desktop
                 return false;
 
             if (isNoActivate && !isAppWindow)
+                return false;
+
+            // Skip owned dialogs (e.g. Find/Save As) when their owner is already a visible titled app window,
+            // unless the owned window explicitly opts in via WS_EX_APPWINDOW.
+            if (hasVisibleTitledOwner && !isAppWindow)
                 return false;
 
             if (!isMinimized && (width <= 0 || height <= 0))
@@ -285,16 +322,19 @@ namespace OpenGFN.Desktop
                 if (isKeyUp)
                 {
                     var upInfo = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
-                    if (_altTabSessionActive && IsAltKey(upInfo.vkCode))
+                    var activeMod = (SwitcherModifier)_activeSwitcherModifier;
+                    if (activeMod != SwitcherModifier.None && IsReleaseForActiveSwitcher(activeMod, upInfo.vkCode))
                     {
-                        _altTabSessionActive = false;
+                        _activeSwitcherModifier = (int)SwitcherModifier.None;
                         _switcherController?.PostCommit();
                     }
                 }
                 else if (isKeyDown)
                 {
                     var info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
-                    bool ctrl = (NativeMethods.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    bool ctrl = (NativeMethods.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ||
+                                (NativeMethods.GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0 ||
+                                (NativeMethods.GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
                     bool alt = (info.flags & NativeMethods.LLKHF_ALTDOWN) != 0 ||
                                (NativeMethods.GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
                                (NativeMethods.GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 ||
@@ -306,9 +346,9 @@ namespace OpenGFN.Desktop
                     SessionHotkeyAction action = ClassifyKeyDown(info.vkCode, ctrl, alt, shift, win);
                     if (action == SessionHotkeyAction.EmergencyStopAi)
                     {
-                        if (_altTabSessionActive)
+                        if (_activeSwitcherModifier != (int)SwitcherModifier.None)
                         {
-                            _altTabSessionActive = false;
+                            _activeSwitcherModifier = (int)SwitcherModifier.None;
                             _switcherController?.PostCancel();
                         }
                         ThreadPool.QueueUserWorkItem(_ => DesktopAutomationEngine.TriggerEmergencyStop(_baseDirectory));
@@ -319,37 +359,64 @@ namespace OpenGFN.Desktop
                     {
                         if (action == SessionHotkeyAction.AltTabNext || action == SessionHotkeyAction.AltTabPrevious)
                         {
-                            _altTabSessionActive = true;
-                            _switcherController?.PostStep(action == SessionHotkeyAction.AltTabPrevious);
+                            _activeSwitcherModifier = (int)SwitcherModifier.Alt;
+                            _switcherController?.PostStep(action == SessionHotkeyAction.AltTabPrevious, "Alt+Tab");
                             return (IntPtr)1;
                         }
 
-                        if (_altTabSessionActive)
+                        if (action == SessionHotkeyAction.SwitchWindow)
                         {
+                            _activeSwitcherModifier = (int)SwitcherModifier.Ctrl;
+                            _switcherController?.PostStep(reverse: false, "Ctrl+Tab");
+                            return (IntPtr)1;
+                        }
+
+                        var activeMod = (SwitcherModifier)_activeSwitcherModifier;
+                        if (activeMod != SwitcherModifier.None)
+                        {
+                            // While Ctrl+Tab switcher is open, also allow Ctrl+Shift+Tab to cycle backwards.
+                            if (activeMod == SwitcherModifier.Ctrl && ctrl && !alt && !win && info.vkCode == VK_TAB)
+                            {
+                                _switcherController?.PostStep(reverse: shift, "Ctrl+Tab");
+                                return (IntPtr)1;
+                            }
+
                             if (info.vkCode == VK_ESCAPE)
                             {
-                                _altTabSessionActive = false;
+                                _activeSwitcherModifier = (int)SwitcherModifier.None;
                                 _switcherController?.PostCancel();
                                 return (IntPtr)1;
                             }
 
                             if (info.vkCode == VK_RETURN)
                             {
-                                _altTabSessionActive = false;
+                                _activeSwitcherModifier = (int)SwitcherModifier.None;
                                 _switcherController?.PostCommit();
                                 return (IntPtr)1;
                             }
 
                             if (info.vkCode == VK_RIGHT || info.vkCode == VK_DOWN)
                             {
-                                _switcherController?.PostStep(reverse: false);
+                                _switcherController?.PostStep(reverse: false, activeMod == SwitcherModifier.Alt ? "Alt+Tab" : "Ctrl+Tab");
                                 return (IntPtr)1;
                             }
 
                             if (info.vkCode == VK_LEFT || info.vkCode == VK_UP)
                             {
-                                _switcherController?.PostStep(reverse: true);
+                                _switcherController?.PostStep(reverse: true, activeMod == SwitcherModifier.Alt ? "Alt+Tab" : "Ctrl+Tab");
                                 return (IntPtr)1;
+                            }
+
+                            // Failsafe recovery if a modifier key-up event was ever dropped before another normal key press.
+                            if (activeMod == SwitcherModifier.Alt && msg == NativeMethods.WM_KEYDOWN && !alt && !IsAltKey(info.vkCode))
+                            {
+                                _activeSwitcherModifier = (int)SwitcherModifier.None;
+                                _switcherController?.PostCommit();
+                            }
+                            else if (activeMod == SwitcherModifier.Ctrl && !ctrl && !IsCtrlKey(info.vkCode))
+                            {
+                                _activeSwitcherModifier = (int)SwitcherModifier.None;
+                                _switcherController?.PostCommit();
                             }
                         }
 
@@ -457,27 +524,32 @@ namespace OpenGFN.Desktop
                 {
                 }
 
+                // Check direct owner: only filter out child/modal dialogs whose owner is itself a visible titled window.
+                // This avoids dropping real apps (Steam, Chrome, Electron) that have visible tooltips or helper popups.
+                bool hasVisibleTitledOwner = false;
+                IntPtr owner = NativeMethods.GetWindow(hWnd, NativeMethods.GW_OWNER);
+                if (owner != IntPtr.Zero &&
+                    owner != hWnd &&
+                    NativeMethods.IsWindowVisible(owner) &&
+                    NativeMethods.GetWindowTextLength(owner) > 0)
+                {
+                    hasVisibleTitledOwner = true;
+                }
+
                 NativeMethods.GetWindowRect(hWnd, out NativeMethods.RECT rect);
 
-                if (!ShouldIncludeWindow(className, title, visible, isMinimized, isCloaked, exStyle, rect.Width, rect.Height))
-                    return true;
-
-                // Standard Windows Alt+Tab owner-chain rule (Raymond Chen):
-                // Unless WS_EX_APPWINDOW is explicitly set, walk from GA_ROOTOWNER via GetLastActivePopup.
-                if ((exStyle & NativeMethods.WS_EX_APPWINDOW) == 0)
+                if (!ShouldIncludeWindow(
+                        className,
+                        title,
+                        visible,
+                        isMinimized,
+                        isCloaked,
+                        exStyle,
+                        rect.Width,
+                        rect.Height,
+                        hasVisibleTitledOwner))
                 {
-                    IntPtr walk = NativeMethods.GetAncestor(hWnd, NativeMethods.GA_ROOTOWNER);
-                    IntPtr last = IntPtr.Zero;
-                    while (walk != IntPtr.Zero && walk != last)
-                    {
-                        last = walk;
-                        walk = NativeMethods.GetLastActivePopup(walk);
-                        if (NativeMethods.IsWindowVisible(walk))
-                            break;
-                    }
-
-                    if (walk != hWnd)
-                        return true;
+                    return true;
                 }
 
                 windows.Add(new SwitchableWindowInfo
@@ -592,7 +664,7 @@ namespace OpenGFN.Desktop
         public void Dispose()
         {
 #if NETFRAMEWORK
-            _altTabSessionActive = false;
+            _activeSwitcherModifier = (int)SwitcherModifier.None;
             try
             {
                 _appContext?.ExitThread();
