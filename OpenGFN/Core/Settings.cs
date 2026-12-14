@@ -338,7 +338,8 @@ namespace OpenGFN.Core
             if (string.IsNullOrWhiteSpace(loaded.LocalAiVisionMmprojUrl))
             { loaded.LocalAiVisionMmprojUrl = LocalAiManager.DefaultVisionMmprojUrl; changed = true; }
 
-            if (loaded.LocalAiSystemPrompt == null)
+            if (loaded.LocalAiSystemPrompt == null ||
+                string.Equals(loaded.LocalAiSystemPrompt.Trim(), LocalAiManager.PreviousDefaultSystemPrompt, StringComparison.Ordinal))
             { loaded.LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt; changed = true; }
 
             if (changed)
