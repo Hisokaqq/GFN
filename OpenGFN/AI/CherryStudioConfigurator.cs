@@ -30,6 +30,9 @@ namespace OpenGFN.AI
         public const string McpServerName = "GFN Unchained PC & Desktop Control";
         public const string WebSearchProviderId = "duckduckgo";
 
+        // Node.js/Electron JSON.parse rejects UTF-8 BOM (0xEF 0xBB 0xBF), which Encoding.UTF8 emits on .NET Framework 4.8.
+        private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
         public static string GetChatAppDir(string baseDirectory) =>
             Path.Combine(LocalAiManager.GetRootDir(baseDirectory), "ChatApp");
 
@@ -137,7 +140,7 @@ namespace OpenGFN.AI
                 root["app.user_data_path"] = userDataMap;
 
                 string tmp = bootConfigPath + ".tmp";
-                File.WriteAllText(tmp, MiniJson.Serialize(root), Encoding.UTF8);
+                File.WriteAllText(tmp, MiniJson.Serialize(root), Utf8NoBom);
                 if (File.Exists(bootConfigPath))
                     File.Delete(bootConfigPath);
                 File.Move(tmp, bootConfigPath);
@@ -649,7 +652,7 @@ ON CONFLICT(scope, ""key"") DO UPDATE SET
         private static void WriteTextAtomic(string targetPath, string text)
         {
             string tempPath = targetPath + ".tmp";
-            File.WriteAllText(tempPath, text ?? string.Empty, Encoding.UTF8);
+            File.WriteAllText(tempPath, text ?? string.Empty, Utf8NoBom);
             if (File.Exists(targetPath))
                 File.Delete(targetPath);
             File.Move(tempPath, targetPath);

@@ -2133,7 +2133,7 @@ namespace OpenGFN.Desktop
         {
             var page = new Panel();
 
-            var lblHeader = CreateSectionLabel("Local AI Runner (Qwen3-Coder Abliterated Q8_0  •  Cherry Studio + Desktop Control)", new Point(18, 4));
+            var lblHeader = CreateSectionLabel("Local AI Runner (Qwen3-Coder  •  Cherry Studio + Desktop Control)", new Point(18, 4));
 
             // --- Card 1: Status, Download Progress, Lifecycle & Automation Controls (548 x 156) ---
             var statusCard = CreateMetricCard(new Point(18, 26), new Size(548, 156));
@@ -2178,27 +2178,27 @@ namespace OpenGFN.Desktop
                 FillColorOverride = Emerald
             };
 
-            _btnLocalAiInstall = CreatePrimaryButton("⬇ Install", new Point(12, 53), new Size(88, 26));
+            _btnLocalAiInstall = CreatePrimaryButton("⬇ Install", new Point(12, 53), new Size(82, 26));
             _btnLocalAiInstall.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             _btnLocalAiInstall.Click += async (s, e) => await HandleLocalAiInstallClickAsync();
 
-            _btnLocalAiStartStop = CreateCardButton("▶ Start", new Point(105, 53), new Size(96, 26));
+            _btnLocalAiStartStop = CreateCardButton("▶ Start", new Point(99, 53), new Size(82, 26));
             _btnLocalAiStartStop.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             _btnLocalAiStartStop.Click += (s, e) => HandleLocalAiStartStopClick();
 
-            _btnLocalAiOpenChat = CreateCardButton("💬 Open Chat", new Point(206, 53), new Size(108, 26));
+            _btnLocalAiOpenChat = CreateCardButton("💬 Open Chat", new Point(186, 53), new Size(104, 26));
             _btnLocalAiOpenChat.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             _btnLocalAiOpenChat.Click += async (s, e) => await HandleLocalAiOpenChatClickAsync();
 
-            _btnLocalAiVision = CreateCardButton("👁 Vision", new Point(319, 53), new Size(105, 26));
+            _btnLocalAiVision = CreateCardButton("👁 Vision", new Point(295, 53), new Size(106, 26));
             _btnLocalAiVision.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
             _btnLocalAiVision.Click += async (s, e) => await HandleInstallVisionModelClickAsync();
 
-            _btnLocalAiOpenDir = CreateCardButton("📂 Dir", new Point(429, 53), new Size(51, 26));
+            _btnLocalAiOpenDir = CreateCardButton("📂 Dir", new Point(406, 53), new Size(62, 26));
             _btnLocalAiOpenDir.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
             _btnLocalAiOpenDir.Click += (s, e) => OpenDirectoryInPortableExplorer(LocalAiManager.GetRootDir(_baseDirectory));
 
-            _btnLocalAiOpenLog = CreateCardButton("📜 Log", new Point(485, 53), new Size(51, 26));
+            _btnLocalAiOpenLog = CreateCardButton("📜 Log", new Point(473, 53), new Size(63, 26));
             _btnLocalAiOpenLog.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
             _btnLocalAiOpenLog.Click += (s, e) => OpenLogViewer(LocalAiManager.GetServerLogPath(_baseDirectory), "Local AI Server Log");
 

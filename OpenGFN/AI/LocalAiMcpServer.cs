@@ -1163,7 +1163,7 @@ namespace OpenGFN.AI
             if (!string.IsNullOrEmpty(parent))
                 Directory.CreateDirectory(parent);
 
-            File.WriteAllText(expanded, content ?? string.Empty, Encoding.UTF8);
+            File.WriteAllText(expanded, content ?? string.Empty, new UTF8Encoding(false));
             return $"Wrote {(content ?? string.Empty).Length} characters to {expanded}.";
         }
 

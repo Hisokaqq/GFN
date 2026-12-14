@@ -1294,11 +1294,13 @@ namespace OpenGFN.Tests
             Assert.Contains($"--ui-config-file \"{webUiConfig}\"", args);
             Assert.Contains($"--log-file \"{logFile}\"", args);
 
-            // Portable Cherry Studio persistent layout & launch StartInfo
+            // Portable Cherry Studio persistent layout & launch StartInfo (must be UTF-8 without BOM for Node/Electron JSON.parse)
             CherryStudioConfigurator.EnsurePersistentDataLayout(baseDir, mockHome);
             string bootCfgPath = CherryStudioConfigurator.GetBootConfigPath(mockHome);
             Assert.True(File.Exists(bootCfgPath));
-            string bootCfgJson = File.ReadAllText(bootCfgPath);
+            byte[] bootCfgBytes = File.ReadAllBytes(bootCfgPath);
+            Assert.True(bootCfgBytes.Length > 0 && bootCfgBytes[0] == (byte)'{', "boot-config.json must not have a UTF-8 BOM");
+            string bootCfgJson = Encoding.UTF8.GetString(bootCfgBytes);
             Assert.Contains("app.user_data_path", bootCfgJson);
             Assert.Contains("chat-data", bootCfgJson);
 
