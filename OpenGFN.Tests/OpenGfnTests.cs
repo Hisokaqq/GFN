@@ -1816,6 +1816,97 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
         }
 
         [Fact]
+        public void LocalAi_DualProfileSwitcher_Fast27BAndHeavy122B_HybridFit_AndCleanupPreservesBoth()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_DualProfile");
+            Directory.CreateDirectory(baseDir);
+
+            // 1. Heavy 122B profile constants, filenames, aliases, and paired mmproj resolution
+            Assert.Contains("abliterated", LocalAiManager.HeavyModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Qwen3.5-122B-A10B", LocalAiManager.HeavyModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(".gguf", LocalAiManager.HeavyModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(".gguf", LocalAiManager.HeavyMmprojUrl, StringComparison.OrdinalIgnoreCase);
+
+            string fastModelPath = LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl);
+            string fastMmprojPath = LocalAiManager.ResolveMmprojPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl, LocalAiManager.DefaultMmprojUrl);
+            string heavyModelPath = LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.HeavyModelUrl);
+            string heavyMmprojPath = LocalAiManager.ResolveMmprojPath(baseDir, string.Empty, LocalAiManager.HeavyModelUrl, LocalAiManager.HeavyMmprojUrl);
+
+            Assert.Equal(Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultModelFileName), fastModelPath);
+            Assert.Equal(Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultMmprojFileName), fastMmprojPath);
+            Assert.Equal(Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.HeavyModelFileName), heavyModelPath);
+            Assert.Equal(Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.HeavyMmprojFileName), heavyMmprojPath);
+            Assert.Equal(LocalAiManager.DefaultModelAlias, LocalAiManager.DeriveModelAlias(fastModelPath));
+            Assert.Equal(LocalAiManager.HeavyModelAlias, LocalAiManager.DeriveModelAlias(heavyModelPath));
+
+            // Mismatched preset mmproj is rejected for custom non-preset GGUF URLs
+            Assert.Null(LocalAiManager.ResolveMmprojPath(
+                baseDir, string.Empty, "https://example.com/custom-model.gguf", LocalAiManager.HeavyMmprojUrl));
+            Assert.Null(LocalAiManager.ResolveMmprojPath(
+                baseDir, string.Empty, LocalAiManager.DefaultModelUrl, LocalAiManager.HeavyMmprojUrl));
+
+            // 2. Hybrid VRAM+RAM fitting (--fit on --fit-target 1024) applies to Heavy 122B, not Fast 27B
+            var settings = new Settings();
+            Assert.Equal(LocalAiManager.FastModelProfileId, settings.LocalAiModelProfile);
+            Assert.False(LocalAiManager.ShouldUseHybridFit(settings, fastModelPath));
+
+            string fastArgs = LocalAiManager.BuildServerArguments(
+                fastModelPath, 8080, 65536, 999, mmprojPath: fastMmprojPath, enableHybridFit: false);
+            Assert.DoesNotContain("--fit on", fastArgs);
+            Assert.Contains("--alias \"Qwen3.5-27B\"", fastArgs);
+
+            LocalAiManager.ApplyModelProfile(settings, LocalAiManager.HeavyModelProfileId);
+            Assert.Equal(LocalAiManager.HeavyModelProfileId, settings.LocalAiModelProfile);
+            Assert.Equal(LocalAiManager.HeavyModelUrl, settings.LocalAiModelUrl);
+            Assert.Equal(LocalAiManager.HeavyMmprojUrl, settings.LocalAiMmprojUrl);
+            Assert.True(LocalAiManager.ShouldUseHybridFit(settings, heavyModelPath));
+
+            string heavyArgs = LocalAiManager.BuildServerArguments(
+                heavyModelPath, 8080, 65536, 999, mmprojPath: heavyMmprojPath, enableHybridFit: true);
+            Assert.Contains("--fit on --fit-target 1024", heavyArgs);
+            Assert.Contains("--alias \"Qwen3.5-122B-A10B\"", heavyArgs);
+            Assert.Contains("--mmproj", heavyArgs);
+            Assert.Contains("--reasoning-format deepseek", heavyArgs);
+
+            // 3. Installed profile summary and cleanup preserving BOTH Fast 27B and Heavy 122B while removing legacy GGUFs
+            Assert.Equal("None", LocalAiManager.BuildInstalledProfilesSummary(baseDir));
+            string modelsDir = LocalAiManager.GetModelsDir(baseDir);
+            Directory.CreateDirectory(modelsDir);
+
+            File.WriteAllText(fastModelPath, "fast-27b");
+            File.WriteAllText(fastMmprojPath, "fast-mmproj");
+            Assert.Equal("27B only", LocalAiManager.BuildInstalledProfilesSummary(baseDir));
+
+            File.WriteAllText(heavyModelPath, "heavy-122b");
+            File.WriteAllText(heavyMmprojPath, "heavy-mmproj");
+            Assert.Equal("27B + 122B", LocalAiManager.BuildInstalledProfilesSummary(baseDir));
+
+            string legacyModel = Path.Combine(modelsDir, "Huihui-Qwen3.5-35B-A3B-abliterated.Q8_0.gguf");
+            File.WriteAllText(legacyModel, "legacy-35b");
+            string legacyVisionDir = LocalAiManager.GetLegacyVisionDir(baseDir);
+            Directory.CreateDirectory(legacyVisionDir);
+            File.WriteAllText(Path.Combine(legacyVisionDir, "old-vl.gguf"), "old-vl");
+
+            int removed = LocalAiManager.CleanupOldUnusedModels(baseDir, heavyModelPath, heavyMmprojPath);
+            Assert.True(removed >= 2);
+            Assert.True(File.Exists(fastModelPath));
+            Assert.True(File.Exists(fastMmprojPath));
+            Assert.True(File.Exists(heavyModelPath));
+            Assert.True(File.Exists(heavyMmprojPath));
+            Assert.False(File.Exists(legacyModel));
+            Assert.False(Directory.Exists(legacyVisionDir));
+
+            // 4. Settings persistence & inference for Heavy 122B profile
+            File.WriteAllText(
+                Path.Combine(baseDir, "settings.json"),
+                $"{{\"settingsSchemaVersion\":8,\"localAiModelUrl\":\"{LocalAiManager.HeavyModelUrl}\",\"localAiMmprojUrl\":\"{LocalAiManager.HeavyMmprojUrl}\"}}");
+            Settings.Load(baseDir);
+            Assert.Equal(LocalAiManager.HeavyModelProfileId, Settings.Current.LocalAiModelProfile);
+            Assert.Equal(LocalAiManager.HeavyModelUrl, Settings.Current.LocalAiModelUrl);
+            Assert.Equal(LocalAiManager.HeavyMmprojUrl, Settings.Current.LocalAiMmprojUrl);
+        }
+
+        [Fact]
         public void LocalAiMcpServer_HtmlExtractionAndDuckDuckGoParser_ExtractCleanResults()
         {
             string ddgHtml = @"

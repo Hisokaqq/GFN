@@ -418,8 +418,14 @@ ON CONFLICT(provider_id) DO UPDATE SET
     updated_at = excluded.updated_at;";
                     NativeSqlite.ExecuteOrThrow(db, upsertProviderSql);
 
-                    // 2. Upsert single unrestricted model (Thinking Off/Low/Medium/High + Vision + Function Calling)
-                    //    and remove any older legacy model entries under our local provider so strictly ONE model is listed.
+                    // 2. Upsert active unrestricted model (Thinking Off/Low/Medium/High + Vision + Function Calling)
+                    //    and remove inactive local model entries so Cherry Studio always defaults to the active profile.
+                    string profileTag = string.Equals(modelAlias, LocalAiManager.HeavyModelAlias, StringComparison.OrdinalIgnoreCase)
+                        ? "Heavy • Unrestricted • Thinking + Vision"
+                        : string.Equals(modelAlias, LocalAiManager.DefaultModelAlias, StringComparison.OrdinalIgnoreCase)
+                            ? "Fast • Unrestricted • Thinking + Vision"
+                            : "Unrestricted • Thinking + Vision";
+
                     string upsertModelSql = $@"
 INSERT INTO user_model (
     id, provider_id, model_id, preset_model_id, name, ""group"",
@@ -428,7 +434,7 @@ INSERT INTO user_model (
     is_enabled, is_hidden, is_deprecated, order_key, created_at, updated_at
 ) VALUES (
     {SqlStr(uniqueModelId)}, {SqlStr(ProviderId)}, {SqlStr(modelAlias)}, NULL,
-    {SqlStr(modelAlias + " (Unrestricted • Thinking + Vision)")}, 'Local CUDA',
+    {SqlStr(modelAlias + " (" + profileTag + ")")}, 'Local CUDA',
     '[""function-call"",""reasoning"",""image-recognition""]', '[""text"",""image""]', 1, '[""text""]',
     '[""openai-chat-completions""]', {ctxSize}, 1, {SqlStr(reasoningConfigJson)},
     1, 0, 0, 'a0', {nowMs}, {nowMs}

@@ -135,6 +135,9 @@ namespace OpenGFN.Core
         [DataMember(Name = "localAiChatAppUrl")]
         public string LocalAiChatAppUrl { get; set; } = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
 
+        [DataMember(Name = "localAiModelProfile")]
+        public string LocalAiModelProfile { get; set; } = LocalAiManager.FastModelProfileId;
+
         [DataMember(Name = "localAiModelUrl")]
         public string LocalAiModelUrl { get; set; } = LocalAiManager.DefaultModelUrl;
 
@@ -181,6 +184,7 @@ namespace OpenGFN.Core
             LocalAiLlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl;
             LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
             LocalAiChatAppUrl = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
+            LocalAiModelProfile = LocalAiManager.FastModelProfileId;
             LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
             LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
             LocalAiModelPath = string.Empty;
@@ -340,11 +344,15 @@ namespace OpenGFN.Core
             if (string.IsNullOrWhiteSpace(loaded.LocalAiChatAppUrl))
             { loaded.LocalAiChatAppUrl = CherryStudioConfigurator.DefaultCherryStudioPortableUrl; changed = true; }
 
+            string normalizedProfile = LocalAiManager.InferModelProfile(loaded.LocalAiModelProfile, loaded.LocalAiModelUrl);
+            if (!string.Equals(loaded.LocalAiModelProfile, normalizedProfile, StringComparison.Ordinal))
+            { loaded.LocalAiModelProfile = normalizedProfile; changed = true; }
+
             if (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl))
-            { loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl; changed = true; }
+            { loaded.LocalAiModelUrl = LocalAiManager.GetDefaultModelUrlForProfile(normalizedProfile); changed = true; }
 
             if (loaded.LocalAiMmprojUrl == null)
-            { loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl; changed = true; }
+            { loaded.LocalAiMmprojUrl = LocalAiManager.GetDefaultMmprojUrlForProfile(normalizedProfile); changed = true; }
 
             if (loaded.LocalAiModelPath == null)
             { loaded.LocalAiModelPath = string.Empty; changed = true; }

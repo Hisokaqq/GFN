@@ -78,6 +78,9 @@ namespace OpenGFN.AI
         [DataMember(Name = "chatAppUrl")]
         public string ChatAppUrl { get; set; } = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
 
+        [DataMember(Name = "modelProfile")]
+        public string ModelProfile { get; set; } = LocalAiManager.FastModelProfileId;
+
         [DataMember(Name = "modelUrl")]
         public string ModelUrl { get; set; } = LocalAiManager.DefaultModelUrl;
 
@@ -103,6 +106,7 @@ namespace OpenGFN.AI
             LlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl;
             CudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
             ChatAppUrl = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
+            ModelProfile = LocalAiManager.FastModelProfileId;
             ModelUrl = LocalAiManager.DefaultModelUrl;
             MmprojUrl = LocalAiManager.DefaultMmprojUrl;
             ModelPath = string.Empty;
@@ -158,15 +162,27 @@ namespace OpenGFN.AI
         public const string DefaultCudaRuntimeUrl =
             "https://github.com/ggml-org/llama.cpp/releases/download/b13171/cudart-llama-bin-win-cuda-12.4-x64.zip";
 
-        // Verified HTTP 200 single unrestricted dense all-in-one model (27B active params, Thinking + Vision + Tool Calling, 28.60 GB)
+        public const string FastModelProfileId = "fast-27b";
+        public const string HeavyModelProfileId = "heavy-122b";
+        public const int DefaultFitTargetMiB = 1024;
+
+        // Verified HTTP 200 Fast / Daily unrestricted dense all-in-one model (27B active params, 100% VRAM, Thinking + Vision + Tool Calling, 28.60 GB)
         public const string DefaultModelUrl =
             "https://huggingface.co/mradermacher/Huihui-Qwen3.5-27B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-27B-abliterated.Q8_0.gguf";
 
-        // Verified HTTP 200 paired Vision projector for the same single dense model (0.63 GB)
+        // Verified HTTP 200 paired Vision projector for Fast 27B model (0.63 GB)
         public const string DefaultMmprojUrl =
             "https://huggingface.co/mradermacher/Huihui-Qwen3.5-27B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-27B-abliterated.mmproj-Q8_0.gguf";
 
-        // Legacy URLs auto-migrated during settings upgrade to keep strictly ONE unrestricted model
+        // Verified HTTP 200 Heavy / Smart unrestricted MoE all-in-one model (122B total / 10B active, VRAM + RAM hybrid via --fit on, Thinking + Vision + Tool Calling, 61.47 GiB)
+        public const string HeavyModelUrl =
+            "https://huggingface.co/mradermacher/Qwen3.5-122B-A10B-abliterated-GGUF/resolve/main/Qwen3.5-122B-A10B-abliterated.IQ4_XS.gguf";
+
+        // Verified HTTP 200 paired Vision projector for Heavy 122B model (0.58 GiB)
+        public const string HeavyMmprojUrl =
+            "https://huggingface.co/mradermacher/Qwen3.5-122B-A10B-abliterated-GGUF/resolve/main/Qwen3.5-122B-A10B-abliterated.mmproj-Q8_0.gguf";
+
+        // Legacy URLs auto-migrated during settings upgrade
         internal const string LegacyStandardQwen3CoderUrl =
             "https://huggingface.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/resolve/main/Qwen3-Coder-30B-A3B-Instruct-Q8_0.gguf";
 
@@ -182,6 +198,10 @@ namespace OpenGFN.AI
         public const string DefaultModelFileName = "Huihui-Qwen3.5-27B-abliterated.Q8_0.gguf";
         public const string DefaultMmprojFileName = "Huihui-Qwen3.5-27B-abliterated.mmproj-Q8_0.gguf";
         public const string DefaultModelAlias = "Qwen3.5-27B";
+
+        public const string HeavyModelFileName = "Qwen3.5-122B-A10B-abliterated.IQ4_XS.gguf";
+        public const string HeavyMmprojFileName = "Qwen3.5-122B-A10B-abliterated.mmproj-Q8_0.gguf";
+        public const string HeavyModelAlias = "Qwen3.5-122B-A10B";
         public const string ShortcutFileName = "Local AI Chat (Qwen3.5).lnk";
         internal const string LegacyShortcutFileName = "Local AI Chat (Qwen3-Coder).lnk";
 
@@ -235,6 +255,99 @@ namespace OpenGFN.AI
         public static string GetDefaultMmprojPath(string baseDirectory) =>
             Path.Combine(GetModelsDir(baseDirectory), DefaultMmprojFileName);
 
+        public static string GetHeavyModelPath(string baseDirectory) =>
+            Path.Combine(GetModelsDir(baseDirectory), HeavyModelFileName);
+
+        public static string GetHeavyMmprojPath(string baseDirectory) =>
+            Path.Combine(GetModelsDir(baseDirectory), HeavyMmprojFileName);
+
+        public static string NormalizeModelProfile(string profileId) =>
+            string.Equals(profileId?.Trim(), HeavyModelProfileId, StringComparison.OrdinalIgnoreCase)
+                ? HeavyModelProfileId
+                : FastModelProfileId;
+
+        public static bool IsHeavyProfile(string profileId) =>
+            string.Equals(NormalizeModelProfile(profileId), HeavyModelProfileId, StringComparison.Ordinal);
+
+        public static string InferModelProfile(string configuredProfile, string configuredModelUrl)
+        {
+            if (string.Equals(configuredProfile?.Trim(), HeavyModelProfileId, StringComparison.OrdinalIgnoreCase))
+                return HeavyModelProfileId;
+
+            if (!string.IsNullOrWhiteSpace(configuredModelUrl) &&
+                (string.Equals(configuredModelUrl.Trim(), HeavyModelUrl, StringComparison.OrdinalIgnoreCase) ||
+                 configuredModelUrl.IndexOf("Qwen3.5-122B", StringComparison.OrdinalIgnoreCase) >= 0))
+                return HeavyModelProfileId;
+
+            return FastModelProfileId;
+        }
+
+        public static string GetDefaultModelUrlForProfile(string profileId) =>
+            IsHeavyProfile(profileId) ? HeavyModelUrl : DefaultModelUrl;
+
+        public static string GetDefaultMmprojUrlForProfile(string profileId) =>
+            IsHeavyProfile(profileId) ? HeavyMmprojUrl : DefaultMmprojUrl;
+
+        public static void ApplyModelProfile(Settings settings, string profileId)
+        {
+            if (settings == null)
+                return;
+
+            string normalized = NormalizeModelProfile(profileId);
+            settings.LocalAiModelProfile = normalized;
+            settings.LocalAiModelUrl = GetDefaultModelUrlForProfile(normalized);
+            settings.LocalAiMmprojUrl = GetDefaultMmprojUrlForProfile(normalized);
+            settings.LocalAiModelPath = string.Empty;
+        }
+
+        /// <summary>
+        /// Returns true when the active model exceeds pure 48 GB VRAM (e.g., Heavy Qwen3.5-122B-A10B MoE)
+        /// and should launch llama-server with --fit on --fit-target 1024 so attention/KV stay on GPU
+        /// while excess MoE experts spill cleanly to system RAM without OOM.
+        /// </summary>
+        public static bool ShouldUseHybridFit(Settings settings, string resolvedModelPath = null)
+        {
+            if (settings != null && IsHeavyProfile(settings.LocalAiModelProfile))
+                return true;
+
+            string checkPath = resolvedModelPath ?? string.Empty;
+            string checkUrl = settings?.LocalAiModelUrl ?? string.Empty;
+            return checkPath.IndexOf("122B", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   checkUrl.IndexOf("122B", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool IsProfileModelPresent(string baseDirectory, string profileId)
+        {
+            if (string.IsNullOrWhiteSpace(baseDirectory))
+                return false;
+
+            string path = IsHeavyProfile(profileId)
+                ? GetHeavyModelPath(baseDirectory)
+                : GetDefaultModelPath(baseDirectory);
+
+            try
+            {
+                return File.Exists(path) && new FileInfo(path).Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static string BuildInstalledProfilesSummary(string baseDirectory)
+        {
+            bool hasFast = IsProfileModelPresent(baseDirectory, FastModelProfileId);
+            bool hasHeavy = IsProfileModelPresent(baseDirectory, HeavyModelProfileId);
+            if (hasFast && hasHeavy)
+                return "27B + 122B";
+            if (hasHeavy)
+                return "122B only";
+            if (hasFast)
+                return "27B only";
+            return "None";
+        }
+
         public static int ClampPort(int port) =>
             (port >= 1024 && port <= 65535) ? port : DefaultPort;
 
@@ -287,13 +400,16 @@ namespace OpenGFN.AI
             if (string.Equals(url, DefaultModelUrl, StringComparison.OrdinalIgnoreCase))
                 return Path.Combine(modelsDir, DefaultModelFileName);
 
+            if (string.Equals(url, HeavyModelUrl, StringComparison.OrdinalIgnoreCase))
+                return Path.Combine(modelsDir, HeavyModelFileName);
+
             string derived = ExtractSafeGgufFileName(url);
             return Path.Combine(modelsDir, string.IsNullOrEmpty(derived) ? DefaultModelFileName : derived);
         }
 
         /// <summary>
         /// Resolves the paired Vision mmproj GGUF path inside LocalAI\models\ when the active model
-        /// uses the default Qwen3.5 multimodal model or an explicit LocalAiMmprojUrl.
+        /// uses a built-in Qwen3.5 multimodal profile (Fast 27B or Heavy 122B) or an explicit LocalAiMmprojUrl.
         /// </summary>
         public static string ResolveMmprojPath(string baseDirectory, string configuredModelPath, string configuredModelUrl, string configuredMmprojUrl)
         {
@@ -318,16 +434,25 @@ namespace OpenGFN.AI
                 return null;
 
             string modelUrl = string.IsNullOrWhiteSpace(configuredModelUrl) ? DefaultModelUrl : configuredModelUrl.Trim();
-            if (!string.Equals(modelUrl, DefaultModelUrl, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(url, DefaultMmprojUrl, StringComparison.OrdinalIgnoreCase))
+            bool isDefaultPair = string.Equals(modelUrl, DefaultModelUrl, StringComparison.OrdinalIgnoreCase) &&
+                                 string.Equals(url, DefaultMmprojUrl, StringComparison.OrdinalIgnoreCase);
+            bool isHeavyPair = string.Equals(modelUrl, HeavyModelUrl, StringComparison.OrdinalIgnoreCase) &&
+                               string.Equals(url, HeavyMmprojUrl, StringComparison.OrdinalIgnoreCase);
+
+            if (!isDefaultPair && !isHeavyPair &&
+                (string.Equals(url, DefaultMmprojUrl, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(url, HeavyMmprojUrl, StringComparison.OrdinalIgnoreCase)))
             {
-                // User changed ModelUrl to a custom non-Qwen3.5 GGUF without changing MmprojUrl -> don't load mismatched mmproj
+                // User changed ModelUrl to a custom GGUF without changing MmprojUrl -> don't load mismatched preset mmproj
                 return null;
             }
 
             string modelsDir = GetModelsDir(baseDirectory);
             if (string.Equals(url, DefaultMmprojUrl, StringComparison.OrdinalIgnoreCase))
                 return Path.Combine(modelsDir, DefaultMmprojFileName);
+
+            if (string.Equals(url, HeavyMmprojUrl, StringComparison.OrdinalIgnoreCase))
+                return Path.Combine(modelsDir, HeavyMmprojFileName);
 
             string derived = ExtractSafeGgufFileName(url);
             return Path.Combine(modelsDir, string.IsNullOrEmpty(derived) ? DefaultMmprojFileName : derived);
@@ -458,8 +583,9 @@ namespace OpenGFN.AI
                 LlamaCppUrl = string.IsNullOrWhiteSpace(s.LocalAiLlamaCppUrl) ? DefaultLlamaCppCudaUrl : s.LocalAiLlamaCppUrl.Trim(),
                 CudaRuntimeUrl = s.LocalAiCudaRuntimeUrl == null ? DefaultCudaRuntimeUrl : s.LocalAiCudaRuntimeUrl.Trim(),
                 ChatAppUrl = string.IsNullOrWhiteSpace(s.LocalAiChatAppUrl) ? CherryStudioConfigurator.DefaultCherryStudioPortableUrl : s.LocalAiChatAppUrl.Trim(),
-                ModelUrl = string.IsNullOrWhiteSpace(s.LocalAiModelUrl) ? DefaultModelUrl : s.LocalAiModelUrl.Trim(),
-                MmprojUrl = s.LocalAiMmprojUrl == null ? DefaultMmprojUrl : s.LocalAiMmprojUrl.Trim(),
+                ModelProfile = NormalizeModelProfile(s.LocalAiModelProfile),
+                ModelUrl = string.IsNullOrWhiteSpace(s.LocalAiModelUrl) ? GetDefaultModelUrlForProfile(s.LocalAiModelProfile) : s.LocalAiModelUrl.Trim(),
+                MmprojUrl = s.LocalAiMmprojUrl == null ? GetDefaultMmprojUrlForProfile(s.LocalAiModelProfile) : s.LocalAiMmprojUrl.Trim(),
                 ModelPath = (s.LocalAiModelPath ?? string.Empty).Trim(),
                 SystemPrompt = s.LocalAiSystemPrompt ?? string.Empty
             };
@@ -530,9 +656,9 @@ namespace OpenGFN.AI
         }
 
         /// <summary>
-        /// Builds llama-server.exe command line for unrestricted single-model CUDA inference with
-        /// native Vision (--mmproj), Jinja chat templates, and DeepSeek/Qwen reasoning extraction (--reasoning-format deepseek)
-        /// so Cherry Studio's Off/Low/Medium/High Thinking Mode picker works per chat without restarting the server.
+        /// Builds llama-server.exe command line for unrestricted CUDA inference with
+        /// native Vision (--mmproj), Jinja chat templates, DeepSeek/Qwen reasoning extraction (--reasoning-format deepseek),
+        /// and optional automatic VRAM+RAM hybrid fitting (--fit on --fit-target 1024) for Heavy 122B MoE.
         /// </summary>
         public static string BuildServerArguments(
             string modelPath,
@@ -542,7 +668,8 @@ namespace OpenGFN.AI
             string webUiConfigPath = null,
             string logFilePath = null,
             string modelAlias = null,
-            string mmprojPath = null)
+            string mmprojPath = null,
+            bool enableHybridFit = false)
         {
             int safePort = ClampPort(port);
             int safeCtx = ClampContextSize(contextSize);
@@ -568,6 +695,11 @@ namespace OpenGFN.AI
             sb.Append(" --jinja");
             sb.Append(" --reasoning-format deepseek");
 
+            if (enableHybridFit)
+            {
+                sb.Append(" --fit on --fit-target ").Append(DefaultFitTargetMiB.ToString(CultureInfo.InvariantCulture));
+            }
+
             if (!string.IsNullOrWhiteSpace(webUiConfigPath))
                 sb.Append(" --ui-config-file ").Append(QuoteArg(webUiConfigPath));
 
@@ -585,6 +717,8 @@ namespace OpenGFN.AI
             string fileName = Path.GetFileName(modelPath);
             if (string.Equals(fileName, DefaultModelFileName, StringComparison.OrdinalIgnoreCase))
                 return DefaultModelAlias;
+            if (string.Equals(fileName, HeavyModelFileName, StringComparison.OrdinalIgnoreCase))
+                return HeavyModelAlias;
 
             string stem = Path.GetFileNameWithoutExtension(modelPath);
             return string.IsNullOrWhiteSpace(stem) ? DefaultModelAlias : stem;
@@ -634,10 +768,10 @@ namespace OpenGFN.AI
                 ? DefaultCudaRuntimeUrl
                 : s.LocalAiCudaRuntimeUrl.Trim();
             string modelUrl = string.IsNullOrWhiteSpace(s.LocalAiModelUrl)
-                ? DefaultModelUrl
+                ? GetDefaultModelUrlForProfile(s.LocalAiModelProfile)
                 : s.LocalAiModelUrl.Trim();
             string mmprojUrl = s.LocalAiMmprojUrl == null
-                ? DefaultMmprojUrl
+                ? GetDefaultMmprojUrlForProfile(s.LocalAiModelProfile)
                 : s.LocalAiMmprojUrl.Trim();
             string chatAppUrl = string.IsNullOrWhiteSpace(s.LocalAiChatAppUrl)
                 ? CherryStudioConfigurator.DefaultCherryStudioPortableUrl
@@ -814,12 +948,14 @@ namespace OpenGFN.AI
             SaveConfig(baseDirectory, s);
             CreateAndSyncDesktopShortcut(baseDirectory, desktopDirectoryOverride, selfExePathOverride);
 
-            ReportProgress(progress, "Complete", totalStages, totalStages, 1, 1, 0, 100.0, "Local AI (Qwen3.5-27B Dense Unrestricted) & Cherry Studio ready!");
+            string activeAlias = DeriveModelAlias(targetModelPath);
+            ReportProgress(progress, "Complete", totalStages, totalStages, 1, 1, 0, 100.0, $"Local AI ({activeAlias} Unrestricted) & Cherry Studio ready!");
         }
 
         /// <summary>
-        /// Deletes old unused GGUF files in LocalAI\models\ (preserving only the active model and its paired mmproj)
-        /// and deletes legacy LocalAI\vision\ GGUF files so disk space on I:\ is reclaimed automatically.
+        /// Deletes obsolete legacy GGUF files in LocalAI\models\ and legacy LocalAI\vision\
+        /// while preserving the active model AND both built-in profiles (Fast 27B + Heavy 122B)
+        /// so switching profiles never deletes the other downloaded model.
         /// </summary>
         public static int CleanupOldUnusedModels(string baseDirectory, string keepModelPath, string keepMmprojPath)
         {
@@ -839,6 +975,10 @@ namespace OpenGFN.AI
             }
             AddKeep(keepModelPath);
             AddKeep(keepMmprojPath);
+            AddKeep(DefaultModelFileName);
+            AddKeep(DefaultMmprojFileName);
+            AddKeep(HeavyModelFileName);
+            AddKeep(HeavyMmprojFileName);
 
             string modelsDir = GetModelsDir(baseDirectory);
             if (Directory.Exists(modelsDir))
@@ -1055,6 +1195,7 @@ namespace OpenGFN.AI
 
                 string webUiConfigPath = GetWebUiConfigPath(baseDirectory);
                 string logFilePath = GetServerLogPath(baseDirectory);
+                bool useHybridFit = ShouldUseHybridFit(s, modelPath);
                 string args = BuildServerArguments(
                     modelPath,
                     s.LocalAiPort,
@@ -1063,7 +1204,8 @@ namespace OpenGFN.AI
                     webUiConfigPath,
                     logFilePath,
                     modelAlias: null,
-                    mmprojPath: mmprojPath);
+                    mmprojPath: mmprojPath,
+                    enableHybridFit: useHybridFit);
 
                 string workDir = Path.GetDirectoryName(serverExe) ?? GetBinDir(baseDirectory);
                 var psi = new ProcessStartInfo
@@ -1087,7 +1229,7 @@ namespace OpenGFN.AI
                 if (proc == null)
                     throw new InvalidOperationException("Failed to start llama-server.exe process.");
 
-                Logger.Success($"Started Local AI server (PID {proc.Id}) on {BuildBaseUrl(s.LocalAiPort)} ({Path.GetFileName(modelPath)}, vision={(mmprojPath != null ? "ON" : "OFF")}).");
+                Logger.Success($"Started Local AI server (PID {proc.Id}) on {BuildBaseUrl(s.LocalAiPort)} ({Path.GetFileName(modelPath)}, vision={(mmprojPath != null ? "ON" : "OFF")}, hybridFit={(useHybridFit ? "ON" : "OFF")}).");
                 proc.Dispose();
 
                 EnsureMcpServerStarted(baseDirectory, s);
