@@ -6,6 +6,7 @@ using System.Threading;
 #if NETFRAMEWORK
 using System.Windows.Forms;
 #endif
+using OpenGFN.AI;
 using OpenGFN.Core;
 
 namespace OpenGFN.Desktop
@@ -16,16 +17,19 @@ namespace OpenGFN.Desktop
         CloseActiveWindow,
         ToggleDesktop,
         SwitchWindow,
-        OpenStartMenu
+        OpenStartMenu,
+        EmergencyStopAi
     }
 
     /// <summary>
     /// Built-in low-level keyboard remapper replacing SalsaNOW's 4 helper binaries
-    /// (ctrl_tab.exe, ToggleDesktop.exe, CtrlF4.exe, WindowsMenuToggle.exe):
-    /// - Ctrl + F4  -> Close active window (Alt + F4 replacement)
-    /// - Ctrl + L   -> Show / Toggle Desktop (Win + D replacement)
-    /// - Ctrl + Tab -> Cycle visible top-level windows (Alt + Tab replacement)
-    /// - Ctrl + Win -> Open Start Menu (Win key replacement)
+    /// (ctrl_tab.exe, ToggleDesktop.exe, CtrlF4.exe, WindowsMenuToggle.exe) plus
+    /// global Local AI Emergency Stop hotkey:
+    /// - Ctrl + F4       -> Close active window (Alt + F4 replacement)
+    /// - Ctrl + L        -> Show / Toggle Desktop (Win + D replacement)
+    /// - Ctrl + Tab      -> Cycle visible top-level windows (Alt + Tab replacement)
+    /// - Ctrl + Win      -> Open Start Menu (Win key replacement)
+    /// - Ctrl + Alt + Esc -> Emergency Stop Local AI Desktop GUI automation && disable Full Auto
     /// </summary>
     internal sealed class HotkeyService : IDisposable
     {
@@ -33,10 +37,20 @@ namespace OpenGFN.Desktop
         private const int VK_CONTROL = 0x11;
         private const int VK_MENU = 0x12; // Alt
         private const int VK_SHIFT = 0x10;
+        private const int VK_ESCAPE = 0x1B;
         private const int VK_L = 0x4C;
         private const int VK_LWIN = 0x5B;
         private const int VK_RWIN = 0x5C;
         private const int VK_F4 = 0x73;
+
+        private readonly string _baseDirectory;
+        private readonly bool _emergencyStopOnly;
+
+        public HotkeyService(string baseDirectory = null, bool emergencyStopOnly = false)
+        {
+            _baseDirectory = baseDirectory;
+            _emergencyStopOnly = emergencyStopOnly;
+        }
 
 #if NETFRAMEWORK
         private Thread _hookThread;
@@ -58,7 +72,9 @@ namespace OpenGFN.Desktop
             };
             _hookThread.SetApartmentState(ApartmentState.STA);
             _hookThread.Start();
-            Logger.Info("Session hotkeys active (Ctrl+F4, Ctrl+L, Ctrl+Tab, Ctrl+Win).");
+            Logger.Info(_emergencyStopOnly
+                ? "Local AI Emergency Stop hotkey active (Ctrl+Alt+Esc)."
+                : "Session hotkeys active (Ctrl+F4, Ctrl+L, Ctrl+Tab, Ctrl+Win, Emergency Stop Ctrl+Alt+Esc).");
 #endif
         }
 
@@ -72,6 +88,10 @@ namespace OpenGFN.Desktop
             bool shiftDown,
             bool winDown)
         {
+            // Global Local AI Emergency Stop: Ctrl+Alt+Esc (always recognized regardless of Shift)
+            if (ctrlDown && altDown && !winDown && vkCode == VK_ESCAPE)
+                return SessionHotkeyAction.EmergencyStopAi;
+
             if (!ctrlDown || altDown)
                 return SessionHotkeyAction.None;
 
@@ -124,7 +144,6 @@ namespace OpenGFN.Desktop
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode >= 0 &&
-                Settings.Current.SessionHotkeysEnabled &&
                 (wParam == (IntPtr)NativeMethods.WM_KEYDOWN || wParam == (IntPtr)NativeMethods.WM_SYSKEYDOWN))
             {
                 var info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
@@ -135,7 +154,15 @@ namespace OpenGFN.Desktop
                            (NativeMethods.GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
 
                 SessionHotkeyAction action = ClassifyKeyDown(info.vkCode, ctrl, alt, shift, win);
-                if (action != SessionHotkeyAction.None)
+                if (action == SessionHotkeyAction.EmergencyStopAi)
+                {
+                    ThreadPool.QueueUserWorkItem(_ => DesktopAutomationEngine.TriggerEmergencyStop(_baseDirectory));
+                    return (IntPtr)1;
+                }
+
+                if (!_emergencyStopOnly &&
+                    Settings.Current.SessionHotkeysEnabled &&
+                    action != SessionHotkeyAction.None)
                 {
                     ThreadPool.QueueUserWorkItem(_ => ExecuteAction(action));
                     return (IntPtr)1;

@@ -51,7 +51,7 @@ namespace OpenGFN
             string customAppsJsonPath = null;
             bool openSettingsOnly = false;
             bool openLocalAiChat = false;
-            bool runLocalAiBridge = false;
+            bool runLocalAiMcp = false;
             bool shutdownSession = false;
             bool detachTrampoline = false;
             bool isDetached = false;
@@ -70,9 +70,9 @@ namespace OpenGFN
                 {
                     openLocalAiChat = true;
                 }
-                else if (args[i] == "--local-ai-bridge")
+                else if (args[i] == "--local-ai-mcp")
                 {
-                    runLocalAiBridge = true;
+                    runLocalAiMcp = true;
                 }
                 else if (args[i] == "--shutdown")
                 {
@@ -122,22 +122,27 @@ namespace OpenGFN
                 return;
             }
 
-            if (runLocalAiBridge)
+            if (runLocalAiMcp)
             {
-                IntPtr bridgeConsole = NativeMethods.GetConsoleWindow();
-                if (bridgeConsole != IntPtr.Zero)
-                    NativeMethods.ShowWindow(bridgeConsole, NativeMethods.SW_HIDE);
+                IntPtr mcpConsole = NativeMethods.GetConsoleWindow();
+                if (mcpConsole != IntPtr.Zero)
+                    NativeMethods.ShowWindow(mcpConsole, NativeMethods.SW_HIDE);
                 NativeMethods.FreeConsole();
 
-                using (var bridgeMutex = new Mutex(false, LocalAiAgentBridge.BridgeMutexName, out bool createdNew))
+                using (var mcpMutex = new Mutex(false, LocalAiMcpServer.McpMutexName, out bool createdNew))
                 {
                     if (!createdNew)
                         return;
 
-                    int bridgePort = LocalAiManager.ClampBridgePort(Settings.Current.LocalAiBridgePort, Settings.Current.LocalAiPort);
-                    using (var bridge = new LocalAiAgentBridge(baseDir, bridgePort))
+                    // Arm Ctrl+Alt+Esc Emergency Stop even if MCP server was launched standalone without main boot session
+                    using (var emergencyHook = new HotkeyService(baseDir, emergencyStopOnly: true))
                     {
-                        await bridge.RunUntilStoppedAsync();
+                        emergencyHook.Start();
+                        int mcpPort = LocalAiManager.ClampMcpPort(Settings.Current.LocalAiMcpPort, Settings.Current.LocalAiPort);
+                        using (var mcpServer = new LocalAiMcpServer(baseDir, mcpPort))
+                        {
+                            await mcpServer.RunUntilStoppedAsync();
+                        }
                     }
                 }
                 return;
@@ -206,7 +211,7 @@ namespace OpenGFN
 
             using (var cts = new CancellationTokenSource())
             using (var shortcutSync = new ShortcutSync(baseDir))
-            using (var hotkeys = new HotkeyService())
+            using (var hotkeys = new HotkeyService(baseDir))
             {
                 // 0. Optional Google Drive boot restore (pulls newer/missing saves & configs before registry/shortcut restore)
                 if (Settings.Current.GoogleDriveRestoreOnBoot && GoogleDriveAuth.IsConnected(baseDir))

@@ -8,7 +8,7 @@ namespace OpenGFN.AI
 {
     /// <summary>
     /// Compact, zero-NuGet JSON parser and serializer compatible with .NET Framework 4.8 and .NET 11.0.
-    /// Used by LocalAiAgentBridge for dynamic OpenAI tool-call schemas, chat history persistence, and REST API payloads.
+    /// Used by LocalAiMcpServer, CherryStudioConfigurator, and DesktopAutomationEngine for JSON-RPC and config payloads.
     /// </summary>
     internal static class MiniJson
     {

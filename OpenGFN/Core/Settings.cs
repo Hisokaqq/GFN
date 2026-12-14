@@ -23,7 +23,7 @@ namespace OpenGFN.Core
         };
 
         [DataMember(Name = "settingsSchemaVersion")]
-        public int SettingsSchemaVersion { get; set; } = 5;
+        public int SettingsSchemaVersion { get; set; } = 6;
 
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
@@ -108,8 +108,8 @@ namespace OpenGFN.Core
         [DataMember(Name = "localAiPort")]
         public int LocalAiPort { get; set; } = LocalAiManager.DefaultPort;
 
-        [DataMember(Name = "localAiBridgePort")]
-        public int LocalAiBridgePort { get; set; } = LocalAiManager.DefaultBridgePort;
+        [DataMember(Name = "localAiMcpPort")]
+        public int LocalAiMcpPort { get; set; } = LocalAiManager.DefaultMcpPort;
 
         [DataMember(Name = "localAiContextSize")]
         public int LocalAiContextSize { get; set; } = LocalAiManager.DefaultContextSize;
@@ -117,11 +117,14 @@ namespace OpenGFN.Core
         [DataMember(Name = "localAiGpuLayers")]
         public int LocalAiGpuLayers { get; set; } = LocalAiManager.DefaultGpuLayers;
 
-        [DataMember(Name = "localAiWebToolsEnabled")]
-        public bool LocalAiWebToolsEnabled { get; set; } = true;
+        [DataMember(Name = "localAiPcToolsEnabled")]
+        public bool LocalAiPcToolsEnabled { get; set; } = true;
 
-        [DataMember(Name = "localAiAutonomousTools")]
-        public bool LocalAiAutonomousTools { get; set; } = true;
+        [DataMember(Name = "localAiDesktopControlEnabled")]
+        public bool LocalAiDesktopControlEnabled { get; set; } = true;
+
+        [DataMember(Name = "localAiDesktopControlFullAuto")]
+        public bool LocalAiDesktopControlFullAuto { get; set; } = false;
 
         [DataMember(Name = "localAiLlamaCppUrl")]
         public string LocalAiLlamaCppUrl { get; set; } = LocalAiManager.DefaultLlamaCppCudaUrl;
@@ -129,11 +132,20 @@ namespace OpenGFN.Core
         [DataMember(Name = "localAiCudaRuntimeUrl")]
         public string LocalAiCudaRuntimeUrl { get; set; } = LocalAiManager.DefaultCudaRuntimeUrl;
 
+        [DataMember(Name = "localAiChatAppUrl")]
+        public string LocalAiChatAppUrl { get; set; } = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
+
         [DataMember(Name = "localAiModelUrl")]
         public string LocalAiModelUrl { get; set; } = LocalAiManager.DefaultModelUrl;
 
         [DataMember(Name = "localAiModelPath")]
         public string LocalAiModelPath { get; set; } = string.Empty;
+
+        [DataMember(Name = "localAiVisionModelUrl")]
+        public string LocalAiVisionModelUrl { get; set; } = LocalAiManager.DefaultVisionModelUrl;
+
+        [DataMember(Name = "localAiVisionMmprojUrl")]
+        public string LocalAiVisionMmprojUrl { get; set; } = LocalAiManager.DefaultVisionMmprojUrl;
 
         [DataMember(Name = "localAiSystemPrompt")]
         public string LocalAiSystemPrompt { get; set; } = LocalAiManager.DefaultSystemPrompt;
@@ -163,15 +175,19 @@ namespace OpenGFN.Core
             GeminiApiKey = string.Empty;
             LocalAiAutoStart = false;
             LocalAiPort = LocalAiManager.DefaultPort;
-            LocalAiBridgePort = LocalAiManager.DefaultBridgePort;
+            LocalAiMcpPort = LocalAiManager.DefaultMcpPort;
             LocalAiContextSize = LocalAiManager.DefaultContextSize;
             LocalAiGpuLayers = LocalAiManager.DefaultGpuLayers;
-            LocalAiWebToolsEnabled = true;
-            LocalAiAutonomousTools = true;
+            LocalAiPcToolsEnabled = true;
+            LocalAiDesktopControlEnabled = true;
+            LocalAiDesktopControlFullAuto = false;
             LocalAiLlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl;
             LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
+            LocalAiChatAppUrl = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
             LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
             LocalAiModelPath = string.Empty;
+            LocalAiVisionModelUrl = LocalAiManager.DefaultVisionModelUrl;
+            LocalAiVisionMmprojUrl = LocalAiManager.DefaultVisionMmprojUrl;
             LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt;
         }
 
@@ -239,12 +255,13 @@ namespace OpenGFN.Core
                 changed = true;
             }
 
-            if (loaded.SettingsSchemaVersion < 5)
+            if (loaded.SettingsSchemaVersion < 6)
             {
-                loaded.LocalAiWebToolsEnabled = true;
-                loaded.LocalAiAutonomousTools = true;
-                loaded.LocalAiBridgePort = LocalAiManager.ClampBridgePort(loaded.LocalAiBridgePort, loaded.LocalAiPort);
-                loaded.SettingsSchemaVersion = 5;
+                loaded.LocalAiPcToolsEnabled = true;
+                loaded.LocalAiDesktopControlEnabled = true;
+                loaded.LocalAiDesktopControlFullAuto = false;
+                loaded.LocalAiMcpPort = LocalAiManager.ClampMcpPort(loaded.LocalAiMcpPort, loaded.LocalAiPort);
+                loaded.SettingsSchemaVersion = 6;
                 changed = true;
             }
 
@@ -288,9 +305,9 @@ namespace OpenGFN.Core
             if (loaded.LocalAiPort != clampedPort)
             { loaded.LocalAiPort = clampedPort; changed = true; }
 
-            int clampedBridgePort = LocalAiManager.ClampBridgePort(loaded.LocalAiBridgePort, loaded.LocalAiPort);
-            if (loaded.LocalAiBridgePort != clampedBridgePort)
-            { loaded.LocalAiBridgePort = clampedBridgePort; changed = true; }
+            int clampedMcpPort = LocalAiManager.ClampMcpPort(loaded.LocalAiMcpPort, loaded.LocalAiPort);
+            if (loaded.LocalAiMcpPort != clampedMcpPort)
+            { loaded.LocalAiMcpPort = clampedMcpPort; changed = true; }
 
             int clampedCtx = LocalAiManager.ClampContextSize(loaded.LocalAiContextSize);
             if (loaded.LocalAiContextSize != clampedCtx)
@@ -306,11 +323,20 @@ namespace OpenGFN.Core
             if (loaded.LocalAiCudaRuntimeUrl == null)
             { loaded.LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl; changed = true; }
 
+            if (string.IsNullOrWhiteSpace(loaded.LocalAiChatAppUrl))
+            { loaded.LocalAiChatAppUrl = CherryStudioConfigurator.DefaultCherryStudioPortableUrl; changed = true; }
+
             if (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl))
             { loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl; changed = true; }
 
             if (loaded.LocalAiModelPath == null)
             { loaded.LocalAiModelPath = string.Empty; changed = true; }
+
+            if (string.IsNullOrWhiteSpace(loaded.LocalAiVisionModelUrl))
+            { loaded.LocalAiVisionModelUrl = LocalAiManager.DefaultVisionModelUrl; changed = true; }
+
+            if (string.IsNullOrWhiteSpace(loaded.LocalAiVisionMmprojUrl))
+            { loaded.LocalAiVisionMmprojUrl = LocalAiManager.DefaultVisionMmprojUrl; changed = true; }
 
             if (loaded.LocalAiSystemPrompt == null)
             { loaded.LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt; changed = true; }

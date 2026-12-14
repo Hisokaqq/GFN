@@ -16,7 +16,6 @@ using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using OpenGFN.Cloud;
 using OpenGFN.Core;
 using OpenGFN.Persistence;
 using OpenGFN.Steam;
@@ -43,16 +42,6 @@ namespace OpenGFN.AI
         public string Message { get; set; } = string.Empty;
     }
 
-    internal sealed class LocalAiBrowserLaunchPlan
-    {
-        public string BrowserName { get; set; } = string.Empty;
-        public string ExecutablePath { get; set; } = string.Empty;
-        public string Arguments { get; set; } = string.Empty;
-        public string ProfileDirectory { get; set; } = string.Empty;
-        public string Url { get; set; } = string.Empty;
-        public bool UseShellExecuteFallback { get; set; }
-    }
-
     [DataContract]
     internal sealed class LocalAiConfig
     {
@@ -62,8 +51,8 @@ namespace OpenGFN.AI
         [DataMember(Name = "port")]
         public int Port { get; set; } = LocalAiManager.DefaultPort;
 
-        [DataMember(Name = "bridgePort")]
-        public int BridgePort { get; set; } = LocalAiManager.DefaultBridgePort;
+        [DataMember(Name = "mcpPort")]
+        public int McpPort { get; set; } = LocalAiManager.DefaultMcpPort;
 
         [DataMember(Name = "contextSize")]
         public int ContextSize { get; set; } = LocalAiManager.DefaultContextSize;
@@ -71,11 +60,14 @@ namespace OpenGFN.AI
         [DataMember(Name = "gpuLayers")]
         public int GpuLayers { get; set; } = LocalAiManager.DefaultGpuLayers;
 
-        [DataMember(Name = "webToolsEnabled")]
-        public bool WebToolsEnabled { get; set; } = true;
+        [DataMember(Name = "pcToolsEnabled")]
+        public bool PcToolsEnabled { get; set; } = true;
 
-        [DataMember(Name = "autonomousTools")]
-        public bool AutonomousTools { get; set; } = true;
+        [DataMember(Name = "desktopControlEnabled")]
+        public bool DesktopControlEnabled { get; set; } = true;
+
+        [DataMember(Name = "desktopControlFullAuto")]
+        public bool DesktopControlFullAuto { get; set; } = false;
 
         [DataMember(Name = "llamaCppUrl")]
         public string LlamaCppUrl { get; set; } = LocalAiManager.DefaultLlamaCppCudaUrl;
@@ -83,11 +75,20 @@ namespace OpenGFN.AI
         [DataMember(Name = "cudaRuntimeUrl")]
         public string CudaRuntimeUrl { get; set; } = LocalAiManager.DefaultCudaRuntimeUrl;
 
+        [DataMember(Name = "chatAppUrl")]
+        public string ChatAppUrl { get; set; } = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
+
         [DataMember(Name = "modelUrl")]
         public string ModelUrl { get; set; } = LocalAiManager.DefaultModelUrl;
 
         [DataMember(Name = "modelPath")]
         public string ModelPath { get; set; } = string.Empty;
+
+        [DataMember(Name = "visionModelUrl")]
+        public string VisionModelUrl { get; set; } = LocalAiManager.DefaultVisionModelUrl;
+
+        [DataMember(Name = "visionMmprojUrl")]
+        public string VisionMmprojUrl { get; set; } = LocalAiManager.DefaultVisionMmprojUrl;
 
         [DataMember(Name = "systemPrompt")]
         public string SystemPrompt { get; set; } = LocalAiManager.DefaultSystemPrompt;
@@ -96,15 +97,19 @@ namespace OpenGFN.AI
         private void OnDeserializing(StreamingContext context)
         {
             Port = LocalAiManager.DefaultPort;
-            BridgePort = LocalAiManager.DefaultBridgePort;
+            McpPort = LocalAiManager.DefaultMcpPort;
             ContextSize = LocalAiManager.DefaultContextSize;
             GpuLayers = LocalAiManager.DefaultGpuLayers;
-            WebToolsEnabled = true;
-            AutonomousTools = true;
+            PcToolsEnabled = true;
+            DesktopControlEnabled = true;
+            DesktopControlFullAuto = false;
             LlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl;
             CudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
+            ChatAppUrl = CherryStudioConfigurator.DefaultCherryStudioPortableUrl;
             ModelUrl = LocalAiManager.DefaultModelUrl;
             ModelPath = string.Empty;
+            VisionModelUrl = LocalAiManager.DefaultVisionModelUrl;
+            VisionMmprojUrl = LocalAiManager.DefaultVisionMmprojUrl;
             SystemPrompt = LocalAiManager.DefaultSystemPrompt;
         }
     }
@@ -136,17 +141,17 @@ namespace OpenGFN.AI
 
     /// <summary>
     /// Manages persistent Local AI inference on GeForce NOW under I:\Apps\GFNUnchained\LocalAI\:
-    /// - Downloads and installs portable llama.cpp CUDA 12.4 binaries + CUDA runtime DLLs + Qwen3-Coder-30B-A3B (Q8_0) GGUF
-    ///   (or any user-overridden GGUF URL / local file path, including uncensored/abliterated variants).
-    /// - Runs llama-server.exe with full GPU offload (-ngl 999), Flash Attention (-fa on), configurable large context (-c 65536),
-    ///   unlimited token generation (-n -1), Jinja chat templates, and OpenAI-compatible API + built-in Web UI on localhost.
-    /// - Persists editable/unrestricted system prompt, server config, and browser chat history profile under LocalAI\chat-profile\.
+    /// - llama.cpp CUDA 12.4 portable (llama-server.exe + llama-mtmd-cli.exe) + CUDA runtime DLLs in LocalAI\bin\.
+    /// - Abliterated/uncensored Qwen3-Coder-30B-A3B (Q8_0) GGUF in LocalAI\models\ (with standard fallback & custom overrides).
+    /// - Portable Cherry Studio desktop app in LocalAI\ChatApp\ with all app data & chats persisted in LocalAI\chat-data\.
+    /// - Optional Tier 2 Vision GGUF (Qwen2.5-VL-3B + mmproj) in LocalAI\vision\ for icon/graphics GUI fallback.
+    /// - Local zero-NuGet MCP Streamable HTTP tool server (port 8095) exposing PC tools, Web Search, and Desktop GUI Control.
     /// </summary>
     internal static class LocalAiManager
     {
         public const string DefaultHost = "127.0.0.1";
         public const int DefaultPort = 8080;
-        public const int DefaultBridgePort = 8081;
+        public const int DefaultMcpPort = 8095;
         public const int DefaultContextSize = 65536;
         public const int DefaultGpuLayers = 999;
 
@@ -164,8 +169,17 @@ namespace OpenGFN.AI
         public const string StandardModelUrl =
             "https://huggingface.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/resolve/main/Qwen3-Coder-30B-A3B-Instruct-Q8_0.gguf";
 
+        // Verified HTTP 200 portable Vision GGUF + mmproj for Tier 2 icon/graphics GUI fallback (1.93 GB + 844 MB)
+        public const string DefaultVisionModelUrl =
+            "https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf";
+
+        public const string DefaultVisionMmprojUrl =
+            "https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf";
+
         public const string DefaultModelFileName = "Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q8_0.gguf";
         public const string StandardModelFileName = "Qwen3-Coder-30B-A3B-Q8_0.gguf";
+        public const string DefaultVisionModelFileName = "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf";
+        public const string DefaultVisionMmprojFileName = "mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf";
         public const string DefaultModelAlias = "Qwen3-Coder-30B-A3B";
         public const string ShortcutFileName = "Local AI Chat (Qwen3-Coder).lnk";
 
@@ -195,8 +209,14 @@ namespace OpenGFN.AI
         public static string GetModelsDir(string baseDirectory) =>
             Path.Combine(GetRootDir(baseDirectory), "models");
 
-        public static string GetChatProfileDir(string baseDirectory) =>
-            Path.Combine(GetRootDir(baseDirectory), "chat-profile");
+        public static string GetVisionDir(string baseDirectory) =>
+            Path.Combine(GetRootDir(baseDirectory), "vision");
+
+        public static string GetVisionModelPath(string baseDirectory) =>
+            Path.Combine(GetVisionDir(baseDirectory), DefaultVisionModelFileName);
+
+        public static string GetVisionMmprojPath(string baseDirectory) =>
+            Path.Combine(GetVisionDir(baseDirectory), DefaultVisionMmprojFileName);
 
         public static string GetConfigPath(string baseDirectory) =>
             Path.Combine(GetRootDir(baseDirectory), "config.json");
@@ -213,9 +233,9 @@ namespace OpenGFN.AI
         public static int ClampPort(int port) =>
             (port >= 1024 && port <= 65535) ? port : DefaultPort;
 
-        public static int ClampBridgePort(int bridgePort, int llamaPort = DefaultPort)
+        public static int ClampMcpPort(int mcpPort, int llamaPort = DefaultPort)
         {
-            int safe = (bridgePort >= 1024 && bridgePort <= 65535) ? bridgePort : DefaultBridgePort;
+            int safe = (mcpPort >= 1024 && mcpPort <= 65535) ? mcpPort : DefaultMcpPort;
             int safeLlama = ClampPort(llamaPort);
             if (safe == safeLlama)
                 safe = safeLlama < 65535 ? safeLlama + 1 : safeLlama - 1;
@@ -234,8 +254,8 @@ namespace OpenGFN.AI
         public static string BuildApiBaseUrl(int port) =>
             $"{BuildBaseUrl(port)}/v1";
 
-        public static string BuildBridgeUrl(int bridgePort, int llamaPort = DefaultPort) =>
-            $"http://{DefaultHost}:{ClampBridgePort(bridgePort, llamaPort)}";
+        public static string BuildMcpEndpointUrl(int mcpPort, int llamaPort = DefaultPort) =>
+            $"http://{DefaultHost}:{ClampMcpPort(mcpPort, llamaPort)}/mcp";
 
         public static bool IsUsingUncensoredModel(Settings settings)
         {
@@ -251,13 +271,6 @@ namespace OpenGFN.AI
                    candidate.IndexOf("uncensored", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        /// <summary>
-        /// Resolves the active GGUF file path on disk:
-        /// 1. Explicit LocalAiModelPath override (if non-empty).
-        /// 2. Default abliterated Q8_0 GGUF when using the default URL.
-        /// 3. Standard Qwen3-Coder-30B-A3B-Q8_0.gguf when using StandardModelUrl (preserves existing installs).
-        /// 4. Derived filename inside LocalAI\models\ for any other custom GGUF URL.
-        /// </summary>
         public static string ResolveModelPath(string baseDirectory, string configuredModelPath, string configuredModelUrl)
         {
             if (!string.IsNullOrWhiteSpace(configuredModelPath))
@@ -311,19 +324,25 @@ namespace OpenGFN.AI
             }
         }
 
-        public static string FindLlamaServerExe(string baseDirectory)
+        public static string FindLlamaServerExe(string baseDirectory) =>
+            FindBinExecutable(baseDirectory, "llama-server.exe");
+
+        public static string FindLlamaMtmdCliExe(string baseDirectory) =>
+            FindBinExecutable(baseDirectory, "llama-mtmd-cli.exe");
+
+        private static string FindBinExecutable(string baseDirectory, string exeName)
         {
             string binDir = GetBinDir(baseDirectory);
             if (!Directory.Exists(binDir))
                 return null;
 
-            string direct = Path.Combine(binDir, "llama-server.exe");
+            string direct = Path.Combine(binDir, exeName);
             if (File.Exists(direct))
                 return direct;
 
             try
             {
-                return Directory.GetFiles(binDir, "llama-server.exe", SearchOption.AllDirectories).FirstOrDefault();
+                return Directory.GetFiles(binDir, exeName, SearchOption.AllDirectories).FirstOrDefault();
             }
             catch
             {
@@ -347,23 +366,46 @@ namespace OpenGFN.AI
             }
         }
 
+        public static bool IsVisionModelInstalled(string baseDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(baseDirectory))
+                return false;
+
+            try
+            {
+                string model = GetVisionModelPath(baseDirectory);
+                string mmproj = GetVisionMmprojPath(baseDirectory);
+                return File.Exists(model) && new FileInfo(model).Length > 0 &&
+                       File.Exists(mmproj) && new FileInfo(mmproj).Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool IsInstalled(string baseDirectory, Settings settings = null)
         {
             if (string.IsNullOrWhiteSpace(baseDirectory))
                 return false;
 
             string serverExe = FindLlamaServerExe(baseDirectory);
-            return !string.IsNullOrEmpty(serverExe) && IsModelPresent(baseDirectory, settings);
+            return !string.IsNullOrEmpty(serverExe) &&
+                   IsModelPresent(baseDirectory, settings) &&
+                   CherryStudioConfigurator.IsChatAppInstalled(baseDirectory);
         }
 
         public static bool ShouldAutoStartOnBoot(string baseDirectory, Settings settings = null)
         {
             Settings s = settings ?? Settings.Current;
-            return s != null && s.LocalAiAutoStart && IsInstalled(baseDirectory, s);
+            return s != null && s.LocalAiAutoStart &&
+                   !string.IsNullOrEmpty(FindLlamaServerExe(baseDirectory)) &&
+                   IsModelPresent(baseDirectory, s);
         }
 
         /// <summary>
-        /// Writes persistent LocalAI\config.json and LocalAI\webui-config.json (used by llama-server --ui-config-file).
+        /// Writes persistent LocalAI\config.json, LocalAI\webui-config.json, and Cherry Studio presets
+        /// (plus live Cherry Studio SQLite config sync when DB exists and Cherry Studio is idle).
         /// </summary>
         public static void SaveConfig(string baseDirectory, Settings settings = null)
         {
@@ -371,25 +413,42 @@ namespace OpenGFN.AI
                 return;
 
             Settings s = settings ?? Settings.Current ?? new Settings();
-            string rootDir = GetRootDir(baseDirectory);
-            Directory.CreateDirectory(rootDir);
-            Directory.CreateDirectory(GetChatProfileDir(baseDirectory));
-
             var config = new LocalAiConfig
             {
                 AutoStart = s.LocalAiAutoStart,
                 Port = ClampPort(s.LocalAiPort),
-                BridgePort = ClampBridgePort(s.LocalAiBridgePort, s.LocalAiPort),
+                McpPort = ClampMcpPort(s.LocalAiMcpPort, s.LocalAiPort),
                 ContextSize = ClampContextSize(s.LocalAiContextSize),
                 GpuLayers = ClampGpuLayers(s.LocalAiGpuLayers),
-                WebToolsEnabled = s.LocalAiWebToolsEnabled,
-                AutonomousTools = s.LocalAiAutonomousTools,
+                PcToolsEnabled = s.LocalAiPcToolsEnabled,
+                DesktopControlEnabled = s.LocalAiDesktopControlEnabled,
+                DesktopControlFullAuto = s.LocalAiDesktopControlFullAuto,
                 LlamaCppUrl = string.IsNullOrWhiteSpace(s.LocalAiLlamaCppUrl) ? DefaultLlamaCppCudaUrl : s.LocalAiLlamaCppUrl.Trim(),
                 CudaRuntimeUrl = s.LocalAiCudaRuntimeUrl == null ? DefaultCudaRuntimeUrl : s.LocalAiCudaRuntimeUrl.Trim(),
+                ChatAppUrl = string.IsNullOrWhiteSpace(s.LocalAiChatAppUrl) ? CherryStudioConfigurator.DefaultCherryStudioPortableUrl : s.LocalAiChatAppUrl.Trim(),
                 ModelUrl = string.IsNullOrWhiteSpace(s.LocalAiModelUrl) ? DefaultModelUrl : s.LocalAiModelUrl.Trim(),
                 ModelPath = (s.LocalAiModelPath ?? string.Empty).Trim(),
+                VisionModelUrl = string.IsNullOrWhiteSpace(s.LocalAiVisionModelUrl) ? DefaultVisionModelUrl : s.LocalAiVisionModelUrl.Trim(),
+                VisionMmprojUrl = string.IsNullOrWhiteSpace(s.LocalAiVisionMmprojUrl) ? DefaultVisionMmprojUrl : s.LocalAiVisionMmprojUrl.Trim(),
                 SystemPrompt = s.LocalAiSystemPrompt ?? string.Empty
             };
+
+            SaveConfigObject(baseDirectory, config);
+            CherryStudioConfigurator.WritePresetFiles(baseDirectory, s);
+            if (!CherryStudioConfigurator.IsChatAppRunning())
+            {
+                CherryStudioConfigurator.ApplyDatabaseConfiguration(baseDirectory, s);
+            }
+        }
+
+        public static void SaveConfigObject(string baseDirectory, LocalAiConfig config)
+        {
+            if (string.IsNullOrWhiteSpace(baseDirectory) || config == null)
+                return;
+
+            string rootDir = GetRootDir(baseDirectory);
+            Directory.CreateDirectory(rootDir);
+            Directory.CreateDirectory(CherryStudioConfigurator.GetChatDataDir(baseDirectory));
 
             WriteJsonAtomic(GetConfigPath(baseDirectory), config);
             WriteWebUiConfig(baseDirectory, config.SystemPrompt);
@@ -438,10 +497,6 @@ namespace OpenGFN.AI
             return webUiPath;
         }
 
-        /// <summary>
-        /// Builds the unrestricted llama-server.exe command line for full GPU offload, Flash Attention,
-        /// configurable large context, unlimited token output, Jinja chat template, OpenAI API + Web UI.
-        /// </summary>
         public static string BuildServerArguments(
             string modelPath,
             int port,
@@ -497,9 +552,12 @@ namespace OpenGFN.AI
         }
 
         /// <summary>
-        /// Downloads and installs llama.cpp CUDA portable binaries, CUDA runtime DLLs, and the configured GGUF model
-        /// into I:\Apps\GFNUnchained\LocalAI\, creates the persistent chat-profile directory, writes config files,
-        /// and registers a synced Desktop shortcut.
+        /// Downloads and installs:
+        /// 1. llama.cpp CUDA portable binaries (LocalAI\bin\)
+        /// 2. CUDA 12.4 runtime DLLs (LocalAI\bin\)
+        /// 3. Abliterated Qwen3-Coder-30B-A3B Q8_0 GGUF (LocalAI\models\)
+        /// 4. Portable Cherry Studio desktop app (LocalAI\ChatApp\) with persistent LocalAI\chat-data\ layout
+        /// Plus optional Tier 2 Vision GGUF (LocalAI\vision\) when includeVisionModel is true.
         /// </summary>
         public static async Task InstallAsync(
             string baseDirectory,
@@ -508,7 +566,9 @@ namespace OpenGFN.AI
             CancellationToken cancellationToken = default,
             HttpClient httpClient = null,
             string desktopDirectoryOverride = null,
-            string selfExePathOverride = null)
+            string selfExePathOverride = null,
+            bool includeVisionModel = false,
+            string userHomeOverride = null)
         {
             if (string.IsNullOrWhiteSpace(baseDirectory))
                 throw new ArgumentException("Base directory is required.", nameof(baseDirectory));
@@ -519,12 +579,14 @@ namespace OpenGFN.AI
             string rootDir = GetRootDir(baseDirectory);
             string binDir = GetBinDir(baseDirectory);
             string modelsDir = GetModelsDir(baseDirectory);
-            string chatProfileDir = GetChatProfileDir(baseDirectory);
+            string chatAppDir = CherryStudioConfigurator.GetChatAppDir(baseDirectory);
+            string chatDataDir = CherryStudioConfigurator.GetChatDataDir(baseDirectory);
 
             Directory.CreateDirectory(rootDir);
             Directory.CreateDirectory(binDir);
             Directory.CreateDirectory(modelsDir);
-            Directory.CreateDirectory(chatProfileDir);
+            Directory.CreateDirectory(chatAppDir);
+            Directory.CreateDirectory(chatDataDir);
 
             string llamaUrl = string.IsNullOrWhiteSpace(s.LocalAiLlamaCppUrl)
                 ? DefaultLlamaCppCudaUrl
@@ -535,17 +597,19 @@ namespace OpenGFN.AI
             string modelUrl = string.IsNullOrWhiteSpace(s.LocalAiModelUrl)
                 ? DefaultModelUrl
                 : s.LocalAiModelUrl.Trim();
+            string chatAppUrl = string.IsNullOrWhiteSpace(s.LocalAiChatAppUrl)
+                ? CherryStudioConfigurator.DefaultCherryStudioPortableUrl
+                : s.LocalAiChatAppUrl.Trim();
             string targetModelPath = ResolveModelPath(baseDirectory, s.LocalAiModelPath, modelUrl);
 
             bool hasCudartStep = !string.IsNullOrWhiteSpace(cudartUrl);
-            int totalStages = hasCudartStep ? 3 : 2;
+            int totalStages = 3 + (hasCudartStep ? 1 : 0) + (includeVisionModel ? 2 : 0);
             int stageIndex = 0;
 
-            // Stop running llama-server before overwriting binaries in LocalAI\bin\.
             if (IsServerProcessRunning())
             {
-                StopServer(baseDirectory, ClampBridgePort(s.LocalAiBridgePort, s.LocalAiPort));
-                await Task.Delay(500, cancellationToken);
+                StopServer(baseDirectory, ClampMcpPort(s.LocalAiMcpPort, s.LocalAiPort));
+                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
             }
 
             // Stage 1: llama.cpp CUDA portable zip
@@ -560,14 +624,8 @@ namespace OpenGFN.AI
                 string llamaZip = Path.Combine(rootDir, "llama-cuda.zip");
                 Logger.Info($"Local AI: downloading llama.cpp CUDA portable ({llamaUrl})...");
                 await DownloadFileWithResumeAsync(
-                    client,
-                    llamaUrl,
-                    llamaZip,
-                    "llama.cpp CUDA binaries",
-                    stageIndex,
-                    totalStages,
-                    progress,
-                    cancellationToken);
+                    client, llamaUrl, llamaZip, "llama.cpp CUDA binaries",
+                    stageIndex, totalStages, progress, cancellationToken).ConfigureAwait(false);
 
                 ReportProgress(progress, "llama.cpp CUDA binaries", stageIndex, totalStages, 0, 0, 0, 99.0, "Extracting llama.cpp CUDA binaries...");
                 SafeExtractZipOverwrite(llamaZip, binDir);
@@ -580,7 +638,7 @@ namespace OpenGFN.AI
                 ReportProgress(progress, "llama.cpp CUDA binaries", stageIndex, totalStages, 1, 1, 0, 100.0, "llama.cpp CUDA binaries already up to date.");
             }
 
-            // Stage 2: CUDA runtime DLLs zip (extracted alongside llama-server.exe so no CUDA Toolkit is needed on GFN)
+            // Stage 2: CUDA runtime DLLs zip
             if (hasCudartStep)
             {
                 stageIndex++;
@@ -596,14 +654,8 @@ namespace OpenGFN.AI
                     string cudartZip = Path.Combine(rootDir, "cudart-cuda.zip");
                     Logger.Info($"Local AI: downloading CUDA runtime DLLs ({cudartUrl})...");
                     await DownloadFileWithResumeAsync(
-                        client,
-                        cudartUrl,
-                        cudartZip,
-                        "CUDA 12.4 runtime DLLs",
-                        stageIndex,
-                        totalStages,
-                        progress,
-                        cancellationToken);
+                        client, cudartUrl, cudartZip, "CUDA 12.4 runtime DLLs",
+                        stageIndex, totalStages, progress, cancellationToken).ConfigureAwait(false);
 
                     ReportProgress(progress, "CUDA 12.4 runtime DLLs", stageIndex, totalStages, 0, 0, 0, 99.0, "Extracting CUDA 12.4 runtime DLLs...");
                     SafeExtractZipOverwrite(cudartZip, dllTargetDir);
@@ -617,8 +669,29 @@ namespace OpenGFN.AI
                 }
             }
 
-            // Stage 3: GGUF model download (skip if user pointed LocalAiModelPath at an existing local file,
-            // or if the managed model file is already complete for this URL)
+            // Stage 3: Portable Cherry Studio desktop app
+            stageIndex++;
+            string chatAppExe = CherryStudioConfigurator.GetChatAppExePath(baseDirectory);
+            string chatAppMarker = Path.Combine(chatAppDir, ".chatapp-url");
+            bool needChatApp = !CherryStudioConfigurator.IsChatAppInstalled(baseDirectory) ||
+                               !File.Exists(chatAppMarker) ||
+                               !string.Equals(File.ReadAllText(chatAppMarker).Trim(), chatAppUrl, StringComparison.OrdinalIgnoreCase);
+
+            if (needChatApp)
+            {
+                Logger.Info($"Local AI: downloading portable Cherry Studio ({chatAppUrl})...");
+                await DownloadFileWithResumeAsync(
+                    client, chatAppUrl, chatAppExe, "Cherry Studio Portable",
+                    stageIndex, totalStages, progress, cancellationToken).ConfigureAwait(false);
+                File.WriteAllText(chatAppMarker, chatAppUrl);
+                Logger.Success($"Local AI: installed portable Cherry Studio to {chatAppExe}.");
+            }
+            else
+            {
+                ReportProgress(progress, "Cherry Studio Portable", stageIndex, totalStages, 1, 1, 0, 100.0, "Cherry Studio Portable already up to date.");
+            }
+
+            // Stage 4: Main GGUF model download
             stageIndex++;
             string modelParent = Path.GetDirectoryName(targetModelPath);
             if (!string.IsNullOrEmpty(modelParent))
@@ -648,32 +721,110 @@ namespace OpenGFN.AI
             {
                 Logger.Info($"Local AI: downloading model {Path.GetFileName(targetModelPath)} from {modelUrl}...");
                 await DownloadFileWithResumeAsync(
-                    client,
-                    modelUrl,
-                    targetModelPath,
-                    Path.GetFileName(targetModelPath),
-                    stageIndex,
-                    totalStages,
-                    progress,
-                    cancellationToken);
-
+                    client, modelUrl, targetModelPath, Path.GetFileName(targetModelPath),
+                    stageIndex, totalStages, progress, cancellationToken).ConfigureAwait(false);
                 File.WriteAllText(modelMarker, modelUrl);
                 Logger.Success($"Local AI: model download complete ({targetModelPath}).");
             }
 
-            // Save persistent config.json & webui-config.json
-            SaveConfig(baseDirectory, s);
+            // Optional Stages 5-6: Tier 2 Vision GGUF + mmproj
+            if (includeVisionModel)
+            {
+                await InstallVisionModelInternalAsync(
+                    baseDirectory, s, client, progress, stageIndex, totalStages, cancellationToken).ConfigureAwait(false);
+            }
 
-            // Create and sync Desktop shortcut
+            // Configure persistent Cherry Studio layout (ChatApp\data -> chat-data + boot-config.json) & presets
+            CherryStudioConfigurator.EnsurePersistentDataLayout(baseDirectory, userHomeOverride);
+            SaveConfig(baseDirectory, s);
             CreateAndSyncDesktopShortcut(baseDirectory, desktopDirectoryOverride, selfExePathOverride);
 
-            ReportProgress(progress, "Complete", totalStages, totalStages, 1, 1, 0, 100.0, "Local AI installation complete!");
+            ReportProgress(progress, "Complete", totalStages, totalStages, 1, 1, 0, 100.0, "Local AI & Cherry Studio installation complete!");
         }
 
         /// <summary>
-        /// Creates the Desktop shortcut for Local AI Chat (targeting GFNUnchained.exe --local-ai-chat)
-        /// and persists it via ShortcutSync (.lnk.bak) so it survives GFN VM reboots.
+        /// Downloads Tier 2 Vision GGUF (Qwen2.5-VL-3B-Instruct Q4_K_M + mmproj) on-demand into LocalAI\vision\.
         /// </summary>
+        public static async Task InstallVisionModelAsync(
+            string baseDirectory,
+            Settings settings = null,
+            IProgress<LocalAiInstallProgress> progress = null,
+            CancellationToken cancellationToken = default,
+            HttpClient httpClient = null)
+        {
+            if (string.IsNullOrWhiteSpace(baseDirectory))
+                throw new ArgumentException("Base directory is required.", nameof(baseDirectory));
+
+            Settings s = settings ?? Settings.Current ?? new Settings();
+            HttpClient client = httpClient ?? DownloadHttp;
+
+            await InstallVisionModelInternalAsync(baseDirectory, s, client, progress, startStageIndex: 0, totalStages: 2, cancellationToken).ConfigureAwait(false);
+            ReportProgress(progress, "Vision Model Ready", 2, 2, 1, 1, 0, 100.0, "Vision GGUF (Qwen2.5-VL-3B + mmproj) ready in LocalAI\\vision\\.");
+        }
+
+        private static async Task InstallVisionModelInternalAsync(
+            string baseDirectory,
+            Settings settings,
+            HttpClient client,
+            IProgress<LocalAiInstallProgress> progress,
+            int startStageIndex,
+            int totalStages,
+            CancellationToken cancellationToken)
+        {
+            string visionDir = GetVisionDir(baseDirectory);
+            Directory.CreateDirectory(visionDir);
+
+            string visionUrl = string.IsNullOrWhiteSpace(settings.LocalAiVisionModelUrl)
+                ? DefaultVisionModelUrl
+                : settings.LocalAiVisionModelUrl.Trim();
+            string mmprojUrl = string.IsNullOrWhiteSpace(settings.LocalAiVisionMmprojUrl)
+                ? DefaultVisionMmprojUrl
+                : settings.LocalAiVisionMmprojUrl.Trim();
+
+            string visionModelPath = GetVisionModelPath(baseDirectory);
+            string visionMmprojPath = GetVisionMmprojPath(baseDirectory);
+            string visionMarker = visionModelPath + ".url";
+            string mmprojMarker = visionMmprojPath + ".url";
+
+            int s1 = startStageIndex + 1;
+            bool needVision = !File.Exists(visionModelPath) ||
+                              new FileInfo(visionModelPath).Length == 0 ||
+                              !File.Exists(visionMarker) ||
+                              !string.Equals(File.ReadAllText(visionMarker).Trim(), visionUrl, StringComparison.OrdinalIgnoreCase);
+
+            if (needVision)
+            {
+                Logger.Info($"Local AI Vision: downloading {DefaultVisionModelFileName} ({visionUrl})...");
+                await DownloadFileWithResumeAsync(
+                    client, visionUrl, visionModelPath, "Vision GGUF (Qwen2.5-VL-3B)",
+                    s1, totalStages, progress, cancellationToken).ConfigureAwait(false);
+                File.WriteAllText(visionMarker, visionUrl);
+            }
+            else
+            {
+                ReportProgress(progress, "Vision GGUF (Qwen2.5-VL-3B)", s1, totalStages, 1, 1, 0, 100.0, "Vision GGUF already installed.");
+            }
+
+            int s2 = startStageIndex + 2;
+            bool needMmproj = !File.Exists(visionMmprojPath) ||
+                              new FileInfo(visionMmprojPath).Length == 0 ||
+                              !File.Exists(mmprojMarker) ||
+                              !string.Equals(File.ReadAllText(mmprojMarker).Trim(), mmprojUrl, StringComparison.OrdinalIgnoreCase);
+
+            if (needMmproj)
+            {
+                Logger.Info($"Local AI Vision: downloading {DefaultVisionMmprojFileName} ({mmprojUrl})...");
+                await DownloadFileWithResumeAsync(
+                    client, mmprojUrl, visionMmprojPath, "Vision mmproj (Qwen2.5-VL-3B)",
+                    s2, totalStages, progress, cancellationToken).ConfigureAwait(false);
+                File.WriteAllText(mmprojMarker, mmprojUrl);
+            }
+            else
+            {
+                ReportProgress(progress, "Vision mmproj (Qwen2.5-VL-3B)", s2, totalStages, 1, 1, 0, 100.0, "Vision mmproj already installed.");
+            }
+        }
+
         public static void CreateAndSyncDesktopShortcut(
             string baseDirectory,
             string desktopDirectoryOverride = null,
@@ -696,13 +847,16 @@ namespace OpenGFN.AI
 
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && !string.IsNullOrWhiteSpace(selfExe) && File.Exists(selfExe))
                 {
+                    string chatExe = CherryStudioConfigurator.GetChatAppExePath(baseDirectory);
+                    string iconPath = File.Exists(chatExe) ? chatExe : selfExe;
+
                     NativeMethods.CreateShortcut(
                         shortcutPath,
                         selfExe,
                         Path.GetDirectoryName(selfExe),
                         "--local-ai-chat",
-                        selfExe,
-                        "Open GFN Unchained Local AI Chat (Qwen3-Coder-30B-A3B)");
+                        iconPath,
+                        "Open GFN Unchained Local AI (Cherry Studio + Qwen3-Coder-30B-A3B)");
 
                     NativeMethods.RefreshShellIcons();
                 }
@@ -760,11 +914,11 @@ namespace OpenGFN.AI
             HttpClient httpClient = null)
         {
             Settings s = settings ?? Settings.Current ?? new Settings();
-            if (!IsInstalled(baseDirectory, s))
+            if (string.IsNullOrEmpty(FindLlamaServerExe(baseDirectory)) || !IsModelPresent(baseDirectory, s))
                 return LocalAiServerState.NotInstalled;
 
             int port = ClampPort(s.LocalAiPort);
-            LocalAiServerState? probed = await ProbeHealthEndpointAsync(BuildBaseUrl(port), cancellationToken, httpClient);
+            LocalAiServerState? probed = await ProbeHealthEndpointAsync(BuildBaseUrl(port), cancellationToken, httpClient).ConfigureAwait(false);
             if (probed.HasValue)
                 return probed.Value;
 
@@ -786,7 +940,7 @@ namespace OpenGFN.AI
 
             try
             {
-                using (HttpResponseMessage resp = await client.GetAsync(url, cancellationToken))
+                using (HttpResponseMessage resp = await client.GetAsync(url, cancellationToken).ConfigureAwait(false))
                 {
                     if (resp.StatusCode == HttpStatusCode.OK)
                         return LocalAiServerState.Ready;
@@ -804,8 +958,9 @@ namespace OpenGFN.AI
         }
 
         /// <summary>
-        /// Starts llama-server.exe and the Local AI Agent Bridge (GFNUnchained.exe --local-ai-bridge)
-        /// in the background via SteamDetach.StartClean with full GPU offload and persistent storage under LocalAI\.
+        /// Starts llama-server.exe (CUDA portable, port 8080, OpenAI-compatible API, -ngl 999, -fa on, -c 65536)
+        /// and the lightweight Local AI MCP tool server (GFNUnchained.exe --local-ai-mcp, port 8095)
+        /// via SteamDetach.StartClean.
         /// </summary>
         public static bool StartServer(string baseDirectory, Settings settings = null)
         {
@@ -816,7 +971,7 @@ namespace OpenGFN.AI
                 if (IsServerProcessRunning())
                 {
                     Logger.Info($"Local AI server is already running on {BuildBaseUrl(s.LocalAiPort)}.");
-                    EnsureBridgeProcessStarted(baseDirectory, s);
+                    EnsureMcpServerStarted(baseDirectory, s);
                     return true;
                 }
 
@@ -850,7 +1005,6 @@ namespace OpenGFN.AI
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
 
-                // Prepend LocalAI\bin so cudart64_12.dll / cublas64_12.dll / ggml-cuda.dll resolve reliably.
                 string existingPath = psi.EnvironmentVariables["PATH"] ?? string.Empty;
                 if (existingPath.IndexOf(workDir, StringComparison.OrdinalIgnoreCase) < 0)
                 {
@@ -866,12 +1020,12 @@ namespace OpenGFN.AI
                 Logger.Success($"Started Local AI server (PID {proc.Id}) on {BuildBaseUrl(s.LocalAiPort)} with -ngl {ClampGpuLayers(s.LocalAiGpuLayers)} -fa on -c {ClampContextSize(s.LocalAiContextSize)}.");
                 proc.Dispose();
 
-                EnsureBridgeProcessStarted(baseDirectory, s);
+                EnsureMcpServerStarted(baseDirectory, s);
                 return true;
             }
         }
 
-        public static bool EnsureBridgeProcessStarted(string baseDirectory, Settings settings = null)
+        public static bool EnsureMcpServerStarted(string baseDirectory, Settings settings = null)
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return false;
@@ -879,8 +1033,8 @@ namespace OpenGFN.AI
             try
             {
                 Settings s = settings ?? Settings.Current ?? new Settings();
-                int bridgePort = ClampBridgePort(s.LocalAiBridgePort, s.LocalAiPort);
-                if (IsPortListeningSync(bridgePort))
+                int mcpPort = ClampMcpPort(s.LocalAiMcpPort, s.LocalAiPort);
+                if (IsPortListeningSync(mcpPort))
                     return true;
 
                 string selfExe = Assembly.GetExecutingAssembly().Location;
@@ -889,48 +1043,46 @@ namespace OpenGFN.AI
 
                 SaveConfig(baseDirectory, s);
 
-                Process bridgeProc = SteamDetach.StartClean(new ProcessStartInfo
+                Process mcpProc = SteamDetach.StartClean(new ProcessStartInfo
                 {
                     FileName = selfExe,
-                    Arguments = "--local-ai-bridge",
+                    Arguments = "--local-ai-mcp",
                     WorkingDirectory = Path.GetDirectoryName(selfExe) ?? baseDirectory,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 });
 
-                if (bridgeProc != null)
+                if (mcpProc != null)
                 {
-                    Logger.Success($"Started Local AI Agent Bridge (PID {bridgeProc.Id}) on {BuildBridgeUrl(bridgePort, s.LocalAiPort)}/.");
-                    bridgeProc.Dispose();
+                    Logger.Success($"Started Local AI MCP Server (PID {mcpProc.Id}) on {BuildMcpEndpointUrl(mcpPort, s.LocalAiPort)}.");
+                    mcpProc.Dispose();
                     return true;
                 }
             }
             catch (Exception ex)
             {
-                Logger.Warn($"Could not launch Local AI Agent Bridge: {ex.Message}");
+                Logger.Warn($"Could not launch Local AI MCP Server: {ex.Message}");
             }
 
             return false;
         }
 
-        public static void StopBridgeProcess(string baseDirectory, int bridgePort = DefaultBridgePort)
+        public static void StopMcpServer(string baseDirectory, int mcpPort = DefaultMcpPort)
         {
-            // Ask bridge cleanly via /api/shutdown first
             try
             {
-                int safePort = ClampBridgePort(bridgePort);
-                using (var req = new HttpRequestMessage(HttpMethod.Post, $"http://{DefaultHost}:{safePort}/api/shutdown"))
+                int safePort = ClampMcpPort(mcpPort);
+                using (var req = new HttpRequestMessage(HttpMethod.Post, $"http://{DefaultHost}:{safePort}/shutdown"))
                 {
                     HealthHttp.SendAsync(req).Wait(1000);
                 }
             }
             catch { }
 
-            // Fallback: terminate tracked bridge.pid if still alive
             if (string.IsNullOrWhiteSpace(baseDirectory))
                 return;
 
-            string pidPath = LocalAiAgentBridge.GetBridgePidPath(baseDirectory);
+            string pidPath = LocalAiMcpServer.GetMcpPidPath(baseDirectory);
             if (!File.Exists(pidPath))
                 return;
 
@@ -957,11 +1109,11 @@ namespace OpenGFN.AI
             }
         }
 
-        public static void StopServer(string baseDirectory = null, int bridgePort = DefaultBridgePort)
+        public static void StopServer(string baseDirectory = null, int mcpPort = DefaultMcpPort)
         {
             lock (ServerGate)
             {
-                StopBridgeProcess(baseDirectory, bridgePort);
+                StopMcpServer(baseDirectory, mcpPort);
 
                 try
                 {
@@ -996,22 +1148,24 @@ namespace OpenGFN.AI
         }
 
         /// <summary>
-        /// Entry point for the Desktop shortcut (GFNUnchained.exe --local-ai-chat):
-        /// ensures llama-server and the Agent Bridge are running, waits briefly for the HTTP port to bind,
-        /// and opens the persistent chat-profile browser window.
+        /// Entry point for Control Hub "Open Chat" and the Desktop shortcut (GFNUnchained.exe --local-ai-chat):
+        /// ensures llama-server and the local MCP server are running, then launches portable Cherry Studio
+        /// via SteamDetach.StartClean with persistent LocalAI\chat-data\ storage.
         /// </summary>
         public static async Task LaunchChatFromShortcutAsync(string baseDirectory, CancellationToken cancellationToken = default)
         {
             Settings s = Settings.Current ?? new Settings();
             int llamaPort = ClampPort(s.LocalAiPort);
-            int bridgePort = ClampBridgePort(s.LocalAiBridgePort, llamaPort);
+            int mcpPort = ClampMcpPort(s.LocalAiMcpPort, llamaPort);
 
-            if (IsInstalled(baseDirectory, s) && !IsServerProcessRunning())
+            if (!string.IsNullOrEmpty(FindLlamaServerExe(baseDirectory)) &&
+                IsModelPresent(baseDirectory, s) &&
+                !IsServerProcessRunning())
             {
                 try
                 {
                     StartServer(baseDirectory, s);
-                    await WaitForPortListeningAsync(bridgePort, TimeSpan.FromSeconds(5), cancellationToken);
+                    await WaitForPortListeningAsync(mcpPort, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -1020,12 +1174,11 @@ namespace OpenGFN.AI
             }
             else
             {
-                EnsureBridgeProcessStarted(baseDirectory, s);
-                await WaitForPortListeningAsync(bridgePort, TimeSpan.FromSeconds(3), cancellationToken);
+                EnsureMcpServerStarted(baseDirectory, s);
+                await WaitForPortListeningAsync(mcpPort, TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
             }
 
-            int targetPort = IsPortListeningSync(bridgePort) ? bridgePort : llamaPort;
-            OpenChatUi(baseDirectory, targetPort);
+            CherryStudioConfigurator.LaunchChatApp(baseDirectory, s);
         }
 
         public static bool IsPortListeningSync(int port)
@@ -1062,191 +1215,19 @@ namespace OpenGFN.AI
                     using (var tcp = new TcpClient())
                     {
                         Task connectTask = tcp.ConnectAsync(DefaultHost, safePort);
-                        Task completed = await Task.WhenAny(connectTask, Task.Delay(250, cancellationToken));
+                        Task completed = await Task.WhenAny(connectTask, Task.Delay(250, cancellationToken)).ConfigureAwait(false);
                         if (completed == connectTask && tcp.Connected)
                             return true;
                     }
                 }
-                catch
-                {
-                }
+                catch { }
 
-                try { await Task.Delay(250, cancellationToken); } catch { break; }
+                try { await Task.Delay(250, cancellationToken).ConfigureAwait(false); } catch { break; }
             }
 
             return false;
         }
 
-        public static string FindEdgeExecutable()
-        {
-            string[] candidates =
-            {
-                @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                @"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
-            };
-
-            foreach (string path in candidates)
-            {
-                if (File.Exists(path))
-                    return path;
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Builds the browser launch plan so llama-server's Web UI always opens with a dedicated
-        /// persistent profile directory under I:\Apps\GFNUnchained\LocalAI\chat-profile\.
-        /// </summary>
-        public static LocalAiBrowserLaunchPlan BuildBrowserLaunchPlan(
-            string baseDirectory,
-            int port,
-            string waterfoxExeOverride = null,
-            string edgeExeOverride = null)
-        {
-            string url = BuildBaseUrl(port) + "/";
-            string chatProfileRoot = GetChatProfileDir(baseDirectory);
-
-            string waterfox = waterfoxExeOverride ?? GoogleDriveAuth.FindWaterfoxExecutable(baseDirectory);
-            if (!string.IsNullOrEmpty(waterfox))
-            {
-                string wfProfile = Path.Combine(chatProfileRoot, "waterfox");
-                return new LocalAiBrowserLaunchPlan
-                {
-                    BrowserName = "Waterfox",
-                    ExecutablePath = waterfox,
-                    ProfileDirectory = wfProfile,
-                    Url = url,
-                    Arguments = $"-no-remote -profile {QuoteArg(wfProfile)} {QuoteArg(url)}",
-                    UseShellExecuteFallback = false
-                };
-            }
-
-            string edge = edgeExeOverride ?? FindEdgeExecutable();
-            if (!string.IsNullOrEmpty(edge))
-            {
-                string edgeProfile = Path.Combine(chatProfileRoot, "edge");
-                return new LocalAiBrowserLaunchPlan
-                {
-                    BrowserName = "Microsoft Edge",
-                    ExecutablePath = edge,
-                    ProfileDirectory = edgeProfile,
-                    Url = url,
-                    Arguments = $"--user-data-dir={QuoteArg(edgeProfile)} --no-first-run --no-default-browser-check {QuoteArg(url)}",
-                    UseShellExecuteFallback = false
-                };
-            }
-
-            return new LocalAiBrowserLaunchPlan
-            {
-                BrowserName = "Default Browser",
-                ExecutablePath = url,
-                ProfileDirectory = chatProfileRoot,
-                Url = url,
-                Arguments = string.Empty,
-                UseShellExecuteFallback = true
-            };
-        }
-
-        public static void OpenChatUi(string baseDirectory, int port)
-        {
-            LocalAiBrowserLaunchPlan plan = BuildBrowserLaunchPlan(baseDirectory, port);
-            if (!string.IsNullOrWhiteSpace(plan.ProfileDirectory))
-                Directory.CreateDirectory(plan.ProfileDirectory);
-
-            // Prevent Gecko "Profile is already in use" popup if our dedicated Waterfox chat profile is already open.
-            if (string.Equals(plan.BrowserName, "Waterfox", StringComparison.OrdinalIgnoreCase) &&
-                IsWaterfoxProfileLocked(plan.ProfileDirectory))
-            {
-                if (TryFocusExistingChatWindow())
-                {
-                    Logger.Info("Brought existing Local AI Waterfox chat window to foreground.");
-                    return;
-                }
-            }
-
-            if (!plan.UseShellExecuteFallback)
-            {
-                SteamDetach.StartClean(new ProcessStartInfo
-                {
-                    FileName = plan.ExecutablePath,
-                    Arguments = plan.Arguments,
-                    WorkingDirectory = Path.GetDirectoryName(plan.ExecutablePath) ?? GetRootDir(baseDirectory)
-                });
-                Logger.Info($"Opened Local AI Chat UI in {plan.BrowserName} with persistent profile: {plan.ProfileDirectory}");
-                return;
-            }
-
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = plan.Url,
-                UseShellExecute = true
-            });
-            Logger.Info($"Opened Local AI Chat UI ({plan.Url}) in default browser.");
-        }
-
-        private static bool IsWaterfoxProfileLocked(string profileDir)
-        {
-            if (string.IsNullOrWhiteSpace(profileDir) || !Directory.Exists(profileDir))
-                return false;
-
-            string lockFile = Path.Combine(profileDir, "parent.lock");
-            if (!File.Exists(lockFile))
-                return false;
-
-            try
-            {
-                using (new FileStream(lockFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                {
-                    return false;
-                }
-            }
-            catch (IOException)
-            {
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static bool TryFocusExistingChatWindow()
-        {
-            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                return false;
-
-            IntPtr found = IntPtr.Zero;
-            NativeMethods.EnumWindows((hwnd, lParam) =>
-            {
-                if (!NativeMethods.IsWindowVisible(hwnd))
-                    return true;
-
-                var sb = new StringBuilder(256);
-                NativeMethods.GetWindowText(hwnd, sb, sb.Capacity);
-                string title = sb.ToString();
-                if (title.IndexOf("llama", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    title.IndexOf("127.0.0.1", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    found = hwnd;
-                    return false;
-                }
-                return true;
-            }, IntPtr.Zero);
-
-            if (found == IntPtr.Zero)
-                return false;
-
-            if (NativeMethods.IsIconic(found))
-                NativeMethods.ShowWindow(found, NativeMethods.SW_RESTORE);
-            NativeMethods.SetForegroundWindow(found);
-            return true;
-        }
-
-        /// <summary>
-        /// Downloads a file with streaming progress and HTTP Range resume (.part file), suitable for
-        /// multi-gigabyte GGUF models (32+ GB) and portable CUDA zips.
-        /// </summary>
         public static async Task DownloadFileWithResumeAsync(
             HttpClient client,
             string url,
@@ -1273,15 +1254,13 @@ namespace OpenGFN.AI
                 if (existingLength > 0)
                     request.Headers.Range = new RangeHeaderValue(existingLength, null);
 
-                using (HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+                using (HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
                 {
                     if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && existingLength > 0)
                     {
-                        // Stale/oversized .part file; wipe and restart cleanly.
                         TryDeleteFile(partPath);
-                        existingLength = 0;
                         await DownloadFileWithResumeAsync(
-                            client, url, destinationPath, stageLabel, stageIndex, totalStages, progress, cancellationToken);
+                            client, url, destinationPath, stageLabel, stageIndex, totalStages, progress, cancellationToken).ConfigureAwait(false);
                         return;
                     }
 
@@ -1306,14 +1285,14 @@ namespace OpenGFN.AI
                     long bytesSinceSample = 0;
                     long lastReportMs = 0;
 
-                    using (Stream input = await response.Content.ReadAsStreamAsync())
+                    using (Stream input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (var output = new FileStream(partPath, fileMode, FileAccess.Write, FileShare.None, DownloadBufferBytes, useAsync: true))
                     {
                         byte[] buffer = new byte[DownloadBufferBytes];
                         int read;
-                        while ((read = await input.ReadAsync(buffer, 0, buffer.Length, cancellationToken)) > 0)
+                        while ((read = await input.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false)) > 0)
                         {
-                            await output.WriteAsync(buffer, 0, read, cancellationToken);
+                            await output.WriteAsync(buffer, 0, read, cancellationToken).ConfigureAwait(false);
                             downloaded += read;
                             bytesSinceSample += read;
 
@@ -1331,7 +1310,7 @@ namespace OpenGFN.AI
                             }
                         }
 
-                        await output.FlushAsync(cancellationToken);
+                        await output.FlushAsync(cancellationToken).ConfigureAwait(false);
                     }
                 }
             }
@@ -1341,9 +1320,6 @@ namespace OpenGFN.AI
             File.Move(partPath, destinationPath);
         }
 
-        /// <summary>
-        /// Zip-slip safe extraction that overwrites existing files (net48-compatible).
-        /// </summary>
         public static void SafeExtractZipOverwrite(string zipPath, string destinationDir)
         {
             Directory.CreateDirectory(destinationDir);
@@ -1422,9 +1398,7 @@ namespace OpenGFN.AI
             {
                 throw;
             }
-            catch
-            {
-            }
+            catch { }
         }
 
         private static void ReportProgress(
@@ -1473,9 +1447,7 @@ namespace OpenGFN.AI
                 if (File.Exists(path))
                     File.Delete(path);
             }
-            catch
-            {
-            }
+            catch { }
         }
 
         private static string QuoteArg(string value)

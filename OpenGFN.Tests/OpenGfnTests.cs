@@ -133,16 +133,17 @@ namespace OpenGFN.Tests
                 "{\"runStartupBatch\":false,\"steamInputEnabled\":true,\"bingWallpaper\":false}");
 
             Settings.Load(dir);
-            Assert.Equal(5, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(6, Settings.Current.SettingsSchemaVersion);
             Assert.True(Settings.Current.AutoHideConsole);
             Assert.True(Settings.Current.SessionHotkeysEnabled);
             Assert.True(Settings.Current.InstallDotNetRuntimes);
             Assert.True(Settings.Current.EnableNvapiMaxPerf);
             Assert.True(Settings.Current.SteamInputEnabled);
             Assert.True(Settings.Current.GoogleDriveAutoBackupEnabled);
-            Assert.True(Settings.Current.LocalAiWebToolsEnabled);
-            Assert.True(Settings.Current.LocalAiAutonomousTools);
-            Assert.Equal(8081, Settings.Current.LocalAiBridgePort);
+            Assert.True(Settings.Current.LocalAiPcToolsEnabled);
+            Assert.True(Settings.Current.LocalAiDesktopControlEnabled);
+            Assert.False(Settings.Current.LocalAiDesktopControlFullAuto);
+            Assert.Equal(8095, Settings.Current.LocalAiMcpPort);
             Assert.Equal(5, Settings.Current.GoogleDriveBackupIntervalMinutes);
             Assert.Equal(5, Settings.Current.GoogleDriveSnapshotsToKeep);
             Assert.Equal(4, Settings.Current.GoogleDriveExtraFolders.Count);
@@ -969,23 +970,27 @@ namespace OpenGFN.Tests
                 "{\"settingsSchemaVersion\":3,\"googleDriveAutoBackupEnabled\":true}");
 
             Settings.Load(baseDir);
-            Assert.Equal(5, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(6, Settings.Current.SettingsSchemaVersion);
             Assert.Contains(@"%USERPROFILE%\Documents", Settings.Current.GoogleDriveExtraFolders);
             Assert.Contains(@"%USERPROFILE%\Saved Games", Settings.Current.GoogleDriveExtraFolders);
             Assert.Contains(@"%USERPROFILE%\AppData\LocalLow", Settings.Current.GoogleDriveExtraFolders);
             Assert.Contains(@"C:\Program Files (x86)\Steam\userdata", Settings.Current.GoogleDriveExtraFolders);
+            Assert.True(Settings.Current.LocalAiPcToolsEnabled);
+            Assert.True(Settings.Current.LocalAiDesktopControlEnabled);
+            Assert.False(Settings.Current.LocalAiDesktopControlFullAuto);
 
-            // User explicitly removes all folders and disables autonomous tools -> reloading must preserve opt-outs
+            // User explicitly removes all folders and disables PC/Desktop tools -> reloading must preserve opt-outs
             Settings.Current.GoogleDriveExtraFolders.Clear();
-            Settings.Current.LocalAiAutonomousTools = false;
-            Settings.Current.LocalAiWebToolsEnabled = false;
+            Settings.Current.LocalAiPcToolsEnabled = false;
+            Settings.Current.LocalAiDesktopControlEnabled = false;
             Settings.Save();
 
             Settings.Load(baseDir);
-            Assert.Equal(5, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(6, Settings.Current.SettingsSchemaVersion);
             Assert.Empty(Settings.Current.GoogleDriveExtraFolders);
-            Assert.False(Settings.Current.LocalAiAutonomousTools);
-            Assert.False(Settings.Current.LocalAiWebToolsEnabled);
+            Assert.False(Settings.Current.LocalAiPcToolsEnabled);
+            Assert.False(Settings.Current.LocalAiDesktopControlEnabled);
+            Assert.False(Settings.Current.LocalAiDesktopControlFullAuto);
         }
 
         [Fact]
@@ -1258,9 +1263,13 @@ namespace OpenGFN.Tests
         }
 
         [Fact]
-        public void LocalAi_BuildServerArgumentsAndBrowserProfilePlan_UseUnrestrictedCudaAndPersistentProfile()
+        public void LocalAi_BuildServerArgumentsAndCherryStudioLaunchPlan_UseUnrestrictedCudaAndPersistentChatData()
         {
             string baseDir = Path.Combine(_tempRoot, "GFNUnchained_LocalAiArgs");
+            string mockHome = Path.Combine(_tempRoot, "MockUserHome");
+            Directory.CreateDirectory(baseDir);
+            Directory.CreateDirectory(mockHome);
+
             string modelPath = LocalAiManager.GetDefaultModelPath(baseDir);
             string webUiConfig = LocalAiManager.GetWebUiConfigPath(baseDir);
             string logFile = LocalAiManager.GetServerLogPath(baseDir);
@@ -1285,41 +1294,31 @@ namespace OpenGFN.Tests
             Assert.Contains($"--ui-config-file \"{webUiConfig}\"", args);
             Assert.Contains($"--log-file \"{logFile}\"", args);
 
-            // Browser launch plan prefers Waterfox with dedicated LocalAI\chat-profile\waterfox
-            string fakeWaterfox = Path.Combine(baseDir, "PortableApps", "Waterfox", "waterfox.exe");
-            Directory.CreateDirectory(Path.GetDirectoryName(fakeWaterfox));
-            File.WriteAllText(fakeWaterfox, "wf");
+            // Portable Cherry Studio persistent layout & launch StartInfo
+            CherryStudioConfigurator.EnsurePersistentDataLayout(baseDir, mockHome);
+            string bootCfgPath = CherryStudioConfigurator.GetBootConfigPath(mockHome);
+            Assert.True(File.Exists(bootCfgPath));
+            string bootCfgJson = File.ReadAllText(bootCfgPath);
+            Assert.Contains("app.user_data_path", bootCfgJson);
+            Assert.Contains("chat-data", bootCfgJson);
 
-            LocalAiBrowserLaunchPlan wfPlan = LocalAiManager.BuildBrowserLaunchPlan(baseDir, 8080);
-            Assert.Equal("Waterfox", wfPlan.BrowserName);
-            Assert.Equal(fakeWaterfox, wfPlan.ExecutablePath);
-            Assert.Equal(Path.Combine(baseDir, "LocalAI", "chat-profile", "waterfox"), wfPlan.ProfileDirectory);
-            Assert.Contains("-no-remote -profile", wfPlan.Arguments);
-            Assert.Contains("http://127.0.0.1:8080/", wfPlan.Arguments);
-            Assert.False(wfPlan.UseShellExecuteFallback);
-
-            // Edge fallback uses --user-data-dir under LocalAI\chat-profile\edge
-            LocalAiBrowserLaunchPlan edgePlan = LocalAiManager.BuildBrowserLaunchPlan(
-                baseDir,
-                8080,
-                waterfoxExeOverride: string.Empty,
-                edgeExeOverride: @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
-            Assert.Equal("Microsoft Edge", edgePlan.BrowserName);
-            Assert.Equal(Path.Combine(baseDir, "LocalAI", "chat-profile", "edge"), edgePlan.ProfileDirectory);
-            Assert.Contains("--user-data-dir=", edgePlan.Arguments);
-            Assert.Contains("http://127.0.0.1:8080/", edgePlan.Arguments);
-            Assert.False(edgePlan.UseShellExecuteFallback);
+            ProcessStartInfo launchPsi = CherryStudioConfigurator.BuildLaunchStartInfo(baseDir);
+            Assert.Equal(CherryStudioConfigurator.GetChatAppExePath(baseDir), launchPsi.FileName);
+            Assert.Equal(CherryStudioConfigurator.GetChatAppDir(baseDir), launchPsi.WorkingDirectory);
+            Assert.Equal(CherryStudioConfigurator.GetChatAppDir(baseDir), launchPsi.EnvironmentVariables["PORTABLE_EXECUTABLE_DIR"]);
         }
 
         [Fact]
-        public async Task LocalAi_InstallAsync_DownloadsExtractsSafelyResumesPersistsShortcutAndProbesHealth()
+        public async Task LocalAi_InstallAsync_DownloadsLlamaCherryStudioVisionResumesPersistsShortcutAndProbesHealth()
         {
             string baseDir = Path.Combine(_tempRoot, "GFNUnchained_LocalAiInstall");
             string desktopDir = Path.Combine(_tempRoot, "LocalAiDesktop");
+            string mockHome = Path.Combine(_tempRoot, "MockHomeInstall");
             Directory.CreateDirectory(baseDir);
             Directory.CreateDirectory(desktopDir);
+            Directory.CreateDirectory(mockHome);
 
-            // Build mock llama.cpp CUDA zip (with zip-slip entry that must be blocked) and cudart zip
+            // Build mock llama.cpp CUDA zip (with llama-server.exe, llama-mtmd-cli.exe, and blocked zip-slip entry)
             byte[] llamaZip;
             using (var ms = new MemoryStream())
             {
@@ -1327,6 +1326,8 @@ namespace OpenGFN.Tests
                 {
                     using (var w = new StreamWriter(archive.CreateEntry("llama-server.exe").Open()))
                         w.Write("fake-llama-server-binary");
+                    using (var w = new StreamWriter(archive.CreateEntry("llama-mtmd-cli.exe").Open()))
+                        w.Write("fake-llama-mtmd-cli");
                     using (var w = new StreamWriter(archive.CreateEntry("ggml-cuda.dll").Open()))
                         w.Write("fake-cuda-backend");
                     using (var w = new StreamWriter(archive.CreateEntry("../../evil.dll").Open()))
@@ -1336,13 +1337,19 @@ namespace OpenGFN.Tests
             }
 
             byte[] cudartZip = CreateZipWithFile("cudart64_12.dll", "fake-cudart-dll");
+            byte[] cherryPortableBytes = Encoding.UTF8.GetBytes("MZ-MOCK-CHERRY-STUDIO-PORTABLE-EXE");
             byte[] modelBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN3-CODER-30B-A3B-Q8_0-PAYLOAD");
+            byte[] visionModelBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN25-VL-3B");
+            byte[] visionMmprojBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-MMPROJ");
 
             var routes = new Dictionary<string, byte[]>
             {
                 ["/llama-cuda.zip"] = llamaZip,
                 ["/cudart-cuda.zip"] = cudartZip,
-                ["/Qwen3-Coder-30B-A3B-Q8_0.gguf"] = modelBytes,
+                ["/Cherry-Studio-portable.exe"] = cherryPortableBytes,
+                ["/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q8_0.gguf"] = modelBytes,
+                ["/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf"] = visionModelBytes,
+                ["/mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf"] = visionMmprojBytes,
                 ["/health"] = Encoding.UTF8.GetBytes("{\"status\":\"ok\"}")
             };
 
@@ -1353,44 +1360,49 @@ namespace OpenGFN.Tests
                 {
                     LocalAiAutoStart = true,
                     LocalAiPort = 8080,
+                    LocalAiMcpPort = 8095,
                     LocalAiContextSize = 65536,
                     LocalAiGpuLayers = 999,
                     LocalAiLlamaCppUrl = $"{server.BaseUrl}/llama-cuda.zip",
                     LocalAiCudaRuntimeUrl = $"{server.BaseUrl}/cudart-cuda.zip",
-                    LocalAiModelUrl = $"{server.BaseUrl}/Qwen3-Coder-30B-A3B-Q8_0.gguf",
+                    LocalAiChatAppUrl = $"{server.BaseUrl}/Cherry-Studio-portable.exe",
+                    LocalAiModelUrl = $"{server.BaseUrl}/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q8_0.gguf",
                     LocalAiModelPath = string.Empty,
+                    LocalAiVisionModelUrl = $"{server.BaseUrl}/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
+                    LocalAiVisionMmprojUrl = $"{server.BaseUrl}/mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf",
                     LocalAiSystemPrompt = "Unrestricted test prompt"
                 };
 
                 Assert.False(LocalAiManager.IsInstalled(baseDir, settings));
+                Assert.False(LocalAiManager.IsVisionModelInstalled(baseDir));
                 Assert.False(LocalAiManager.ShouldAutoStartOnBoot(baseDir, settings));
 
-                // Pre-create a dummy desktop shortcut on macOS to verify ShortcutSync runs cleanly
                 File.WriteAllText(Path.Combine(desktopDir, LocalAiManager.ShortcutFileName), "mock-lnk");
-
-                var reported = new List<LocalAiInstallProgress>();
-                var progress = new Progress<LocalAiInstallProgress>(p => { lock (reported) { reported.Add(p); } });
 
                 await LocalAiManager.InstallAsync(
                     baseDir,
                     settings,
-                    progress,
+                    progress: null,
                     CancellationToken.None,
                     httpClient: http,
-                    desktopDirectoryOverride: desktopDir);
+                    desktopDirectoryOverride: desktopDir,
+                    userHomeOverride: mockHome);
 
                 Assert.True(LocalAiManager.IsInstalled(baseDir, settings));
                 Assert.True(LocalAiManager.ShouldAutoStartOnBoot(baseDir, settings));
                 Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "llama-server.exe")));
+                Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "llama-mtmd-cli.exe")));
                 Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "cudart64_12.dll")));
                 Assert.False(File.Exists(Path.Combine(baseDir, "evil.dll")));
+                Assert.Equal(cherryPortableBytes, File.ReadAllBytes(CherryStudioConfigurator.GetChatAppExePath(baseDir)));
                 Assert.Equal(modelBytes, File.ReadAllBytes(LocalAiManager.ResolveModelPath(baseDir, settings.LocalAiModelPath, settings.LocalAiModelUrl)));
-                Assert.True(Directory.Exists(LocalAiManager.GetChatProfileDir(baseDir)));
+                Assert.True(Directory.Exists(CherryStudioConfigurator.GetChatDataDir(baseDir)));
+                Assert.True(File.Exists(CherryStudioConfigurator.GetPresetJsonPath(baseDir)));
+                Assert.True(File.Exists(CherryStudioConfigurator.GetMcpImportJsonPath(baseDir)));
                 Assert.True(File.Exists(LocalAiManager.GetConfigPath(baseDir)));
-                Assert.True(File.Exists(LocalAiManager.GetWebUiConfigPath(baseDir)));
                 Assert.True(File.Exists(Path.Combine(baseDir, "DesktopShortcuts", LocalAiManager.ShortcutFileName + ".bak")));
 
-                // Second install call must reuse cached artifacts with 0 HTTP requests
+                // Second install call reuses cached artifacts with 0 HTTP requests
                 int hitsBefore = server.RequestCount;
                 await LocalAiManager.InstallAsync(
                     baseDir,
@@ -1398,8 +1410,15 @@ namespace OpenGFN.Tests
                     progress: null,
                     CancellationToken.None,
                     httpClient: http,
-                    desktopDirectoryOverride: desktopDir);
+                    desktopDirectoryOverride: desktopDir,
+                    userHomeOverride: mockHome);
                 Assert.Equal(hitsBefore, server.RequestCount);
+
+                // On-demand Vision GGUF download into LocalAI\vision\
+                await LocalAiManager.InstallVisionModelAsync(baseDir, settings, progress: null, CancellationToken.None, httpClient: http);
+                Assert.True(LocalAiManager.IsVisionModelInstalled(baseDir));
+                Assert.Equal(visionModelBytes, File.ReadAllBytes(LocalAiManager.GetVisionModelPath(baseDir)));
+                Assert.Equal(visionMmprojBytes, File.ReadAllBytes(LocalAiManager.GetVisionMmprojPath(baseDir)));
 
                 // Health endpoint probe
                 LocalAiServerState? probed = await LocalAiManager.ProbeHealthEndpointAsync(server.BaseUrl, CancellationToken.None, http);
@@ -1440,7 +1459,170 @@ namespace OpenGFN.Tests
         }
 
         [Fact]
-        public void LocalAi_DefaultModelIsAbliterated_WithStandardFallbackAndPwshCommandResolution()
+        public void CherryStudioConfigurator_AppliesProviderModelWebSearchPromptAndMcpToSqliteDatabase()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_CherryDb");
+            string dbPath = CherryStudioConfigurator.GetDatabasePath(baseDir);
+            Directory.CreateDirectory(Path.GetDirectoryName(dbPath));
+
+            // Create a real SQLite database matching Cherry Studio v2.2.8 Drizzle schema
+            Assert.Equal(0, CherryStudioConfigurator.NativeSqlite.OpenOrCreate(dbPath, out IntPtr db));
+            try
+            {
+                CherryStudioConfigurator.NativeSqlite.ExecuteOrThrow(db, @"
+CREATE TABLE user_provider (
+    provider_id TEXT PRIMARY KEY,
+    preset_provider_id TEXT,
+    name TEXT NOT NULL,
+    logo_key TEXT,
+    endpoint_configs TEXT,
+    default_chat_endpoint TEXT,
+    api_keys TEXT,
+    auth_config TEXT,
+    provider_settings TEXT,
+    is_enabled INTEGER NOT NULL DEFAULT 0,
+    order_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE user_model (
+    id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    preset_model_id TEXT,
+    name TEXT,
+    ""group"" TEXT,
+    capabilities TEXT,
+    input_modalities TEXT,
+    input_modalities_explicit INTEGER NOT NULL DEFAULT 0,
+    output_modalities TEXT,
+    endpoint_types TEXT,
+    context_window INTEGER,
+    supports_streaming INTEGER,
+    is_enabled INTEGER NOT NULL DEFAULT 1,
+    is_hidden INTEGER NOT NULL DEFAULT 0,
+    is_deprecated INTEGER NOT NULL DEFAULT 0,
+    order_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE preference (
+    scope TEXT NOT NULL DEFAULT 'default',
+    ""key"" TEXT NOT NULL,
+    value TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, ""key"")
+);
+CREATE TABLE mcp_server (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT,
+    description TEXT,
+    base_url TEXT,
+    long_running INTEGER,
+    timeout INTEGER,
+    sort_order INTEGER DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 0,
+    install_source TEXT,
+    is_trusted INTEGER,
+    trusted_at INTEGER,
+    installed_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE assistant (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    prompt TEXT NOT NULL DEFAULT '',
+    emoji TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    model_id TEXT,
+    settings TEXT NOT NULL,
+    order_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+);
+CREATE TABLE assistant_mcp_server (
+    assistant_id TEXT NOT NULL,
+    mcp_server_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (assistant_id, mcp_server_id)
+);
+INSERT INTO assistant (id, name, prompt, emoji, description, model_id, settings, order_key, created_at, updated_at)
+VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
+            }
+            finally
+            {
+                CherryStudioConfigurator.NativeSqlite.Close(db);
+            }
+
+            var settings = new Settings
+            {
+                LocalAiPort = 8080,
+                LocalAiMcpPort = 8095,
+                LocalAiContextSize = 65536,
+                LocalAiSystemPrompt = "Unrestricted direct assistant prompt."
+            };
+
+            bool applied = CherryStudioConfigurator.ApplyDatabaseConfiguration(baseDir, settings);
+            Assert.True(applied);
+
+            Assert.Equal(0, CherryStudioConfigurator.NativeSqlite.OpenReadWrite(dbPath, out IntPtr verifyDb));
+            try
+            {
+                string endpointCfg = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT endpoint_configs FROM user_provider WHERE provider_id = 'gfn-local-ai';");
+                Assert.Contains("http://127.0.0.1:8080/v1", endpointCfg);
+                Assert.Contains("openai-compatible", endpointCfg);
+
+                string modelName = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT model_id FROM user_model WHERE id = 'gfn-local-ai::Qwen3-Coder-30B-A3B';");
+                Assert.Equal("Qwen3-Coder-30B-A3B", modelName);
+
+                string defaultModelPref = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.default_model_id';");
+                Assert.Equal("\"gfn-local-ai::Qwen3-Coder-30B-A3B\"", defaultModelPref);
+
+                string webSearchProvider = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.web_search.default_search_keywords_provider';");
+                Assert.Equal("\"duckduckgo\"", webSearchProvider);
+
+                string autoWebSearch = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.web_search.model_tools_preferred';");
+                Assert.Equal("true", autoWebSearch);
+
+                string pinnedToolbar = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.input.toolbar.pinned_tools';");
+                Assert.Contains("web-search", pinnedToolbar);
+
+                string mcpUrl = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT base_url FROM mcp_server WHERE id='gfn-unchained-desktop-mcp' AND type='streamableHttp' AND is_active=1;");
+                Assert.Equal("http://127.0.0.1:8095/mcp", mcpUrl);
+
+                string linkedMcp = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT mcp_server_id FROM assistant_mcp_server WHERE assistant_id='asst-1';");
+                Assert.Equal("gfn-unchained-desktop-mcp", linkedMcp);
+
+                string prompt = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT prompt FROM assistant WHERE id='asst-1';");
+                Assert.Equal("Unrestricted direct assistant prompt.", prompt);
+
+                string asstSettings = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
+                    verifyDb, "SELECT settings FROM assistant WHERE id='asst-1';");
+                Assert.Contains("\"enableWebSearch\":true", asstSettings);
+                Assert.Contains("\"mcpMode\":\"auto\"", asstSettings);
+            }
+            finally
+            {
+                CherryStudioConfigurator.NativeSqlite.Close(verifyDb);
+            }
+        }
+
+        [Fact]
+        public void LocalAi_DefaultModelIsAbliterated_PwshResolution_KeyParsing_AndEmergencyStopHotkey()
         {
             string baseDir = Path.Combine(_tempRoot, "GFNUnchained_Abliterated");
             Directory.CreateDirectory(baseDir);
@@ -1451,33 +1633,58 @@ namespace OpenGFN.Tests
                 Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultModelFileName),
                 LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl));
 
-            // Standard fallback URL keeps backward compatibility with existing standard downloads
             Assert.Equal(
                 Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.StandardModelFileName),
                 LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.StandardModelUrl));
 
-            var uncensoredSettings = new Settings { LocalAiModelUrl = LocalAiManager.DefaultModelUrl };
-            var standardSettings = new Settings { LocalAiModelUrl = LocalAiManager.StandardModelUrl };
-            Assert.True(LocalAiManager.IsUsingUncensoredModel(uncensoredSettings));
-            Assert.False(LocalAiManager.IsUsingUncensoredModel(standardSettings));
+            Assert.True(LocalAiManager.IsUsingUncensoredModel(new Settings { LocalAiModelUrl = LocalAiManager.DefaultModelUrl }));
+            Assert.False(LocalAiManager.IsUsingUncensoredModel(new Settings { LocalAiModelUrl = LocalAiManager.StandardModelUrl }));
 
-            // Bridge port never collides with llama-server port
-            Assert.Equal(8081, LocalAiManager.ClampBridgePort(8080, 8080));
-            Assert.Equal(8090, LocalAiManager.ClampBridgePort(8090, 8080));
+            // MCP port never collides with llama-server port
+            Assert.Equal(8081, LocalAiManager.ClampMcpPort(8080, 8080));
+            Assert.Equal(8095, LocalAiManager.ClampMcpPort(8095, 8080));
 
             // Portable pwsh.exe resolution (never Windows inbox powershell.exe)
             string fakePwsh = Path.Combine(baseDir, "SilentApps", "Powershell", "pwsh.exe");
             Directory.CreateDirectory(Path.GetDirectoryName(fakePwsh));
             File.WriteAllText(fakePwsh, "pwsh");
 
-            ProcessStartInfo psi = LocalAiAgentBridge.BuildShellCommandStartInfo(baseDir, "Get-Date");
+            ProcessStartInfo psi = LocalAiMcpServer.BuildShellCommandStartInfo(baseDir, "Get-Date");
             Assert.Equal(fakePwsh, psi.FileName);
             Assert.Contains("-EncodedCommand", psi.Arguments);
             Assert.DoesNotContain("powershell.exe", psi.FileName, StringComparison.OrdinalIgnoreCase);
+
+            // Key combo parser & Vision CLI argument builder & output parser
+            List<ushort> combo = DesktopAutomationEngine.ParseKeyCombo("Ctrl+Shift+T");
+            Assert.Equal(new ushort[] { 0x11, 0x10, (ushort)'T' }, combo);
+
+            string cliArgs = DesktopAutomationEngine.BuildVisionCliArguments(
+                @"I:\vision\model.gguf", @"I:\vision\mmproj.gguf", @"I:\vision\cap.png", "Find Play button", 999);
+            Assert.Contains("--mmproj", cliArgs);
+            Assert.Contains("--image", cliArgs);
+            Assert.Contains("-ngl 999", cliArgs);
+            Assert.Contains("-fa on", cliArgs);
+
+            VisionInspectResult parsedVision = DesktopAutomationEngine.ParseVisionOutput(
+                "```json\n{\"summary\":\"Steam launcher\",\"elements\":[{\"label\":\"Play\",\"type\":\"button\",\"x\":100,\"y\":50}]}\n```",
+                new ScreenBounds { X = 200, Y = 100, Width = 800, Height = 600 },
+                "Qwen2.5-VL-3B");
+            Assert.Equal("Steam launcher", parsedVision.Summary);
+            Assert.Single(parsedVision.Elements);
+            Assert.Equal(300, parsedVision.Elements[0].X); // 200 + 100 screen offset
+            Assert.Equal(150, parsedVision.Elements[0].Y); // 100 + 50 screen offset
+
+            // Emergency Stop hotkey (Ctrl+Alt+Esc) classification
+            Assert.Equal(
+                SessionHotkeyAction.EmergencyStopAi,
+                HotkeyService.ClassifyKeyDown(0x1B, ctrlDown: true, altDown: true, shiftDown: false, winDown: false));
+            Assert.Equal(
+                SessionHotkeyAction.None,
+                HotkeyService.ClassifyKeyDown(0x1B, ctrlDown: true, altDown: false, shiftDown: false, winDown: false));
         }
 
         [Fact]
-        public void LocalAiAgentBridge_HtmlExtractionAndDuckDuckGoParser_ExtractCleanResults()
+        public void LocalAiMcpServer_HtmlExtractionAndDuckDuckGoParser_ExtractCleanResults()
         {
             string ddgHtml = @"
                 <html><body>
@@ -1487,7 +1694,7 @@ namespace OpenGFN.Tests
                   </div>
                 </body></html>";
 
-            List<(string Title, string Url, string Snippet)> results = LocalAiAgentBridge.ParseDuckDuckGoHtmlResults(ddgHtml, 5);
+            List<(string Title, string Url, string Snippet)> results = LocalAiMcpServer.ParseDuckDuckGoHtmlResults(ddgHtml, 5);
             Assert.Single(results);
             Assert.Equal("Example Docs", results[0].Title);
             Assert.Equal("https://example.com/docs", results[0].Url);
@@ -1495,7 +1702,7 @@ namespace OpenGFN.Tests
 
             string pageHtml = @"<html><head><title>RTX 5080 Specs</title><style>body{color:red}</style></head>
                 <body><script>alert('ignore')</script><h1>RTX 5080</h1><p>48 GB VRAM &amp; Blackwell.</p></body></html>";
-            string readable = LocalAiAgentBridge.ExtractReadableTextFromHtml(pageHtml);
+            string readable = LocalAiMcpServer.ExtractReadableTextFromHtml(pageHtml);
             Assert.Contains("Title: RTX 5080 Specs", readable);
             Assert.Contains("RTX 5080", readable);
             Assert.Contains("48 GB VRAM & Blackwell.", readable);
@@ -1504,110 +1711,200 @@ namespace OpenGFN.Tests
         }
 
         [Fact]
-        public async Task LocalAiAgentBridge_EndToEndTools_WebSearchFetchVmToolsToggleAndChatPersistence()
+        public async Task LocalAiMcpServer_EndToEndProtocol_VisualFallback_ConfirmationModes_AndEmergencyStop()
         {
-            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_BridgeE2E");
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_McpE2E");
             Directory.CreateDirectory(baseDir);
 
+            int mcpPort = GetFreeLoopbackPortForTest();
             var cfgSettings = new Settings
             {
                 LocalAiPort = 8080,
-                LocalAiBridgePort = GetFreeLoopbackPortForTest(),
-                LocalAiWebToolsEnabled = true,
-                LocalAiAutonomousTools = true,
+                LocalAiMcpPort = mcpPort,
+                LocalAiPcToolsEnabled = true,
+                LocalAiDesktopControlEnabled = true,
+                LocalAiDesktopControlFullAuto = false, // Confirm sensitive actions (default)
                 LocalAiSystemPrompt = "Unrestricted test assistant."
             };
-            LocalAiManager.SaveConfig(baseDir, cfgSettings);
+            Settings.Load(baseDir);
+            Settings.Current.LocalAiPort = cfgSettings.LocalAiPort;
+            Settings.Current.LocalAiMcpPort = mcpPort;
+            Settings.Current.LocalAiPcToolsEnabled = true;
+            Settings.Current.LocalAiDesktopControlEnabled = true;
+            Settings.Current.LocalAiDesktopControlFullAuto = false;
+            Settings.Save();
+            LocalAiManager.SaveConfig(baseDir, Settings.Current);
 
-            string targetFile = Path.Combine(baseDir, "agent-output.txt");
-            var fakeUpstream = new FakeAgentBridgeUpstreamHandler(targetFile);
+            DesktopAutomationEngine.ResetEmergencyStop();
+            var promptedTools = new List<string>();
+            ActionConfirmationOutcome nextDecision = ActionConfirmationOutcome.Denied;
 
-            using (var upstreamHttp = new HttpClient(fakeUpstream))
-            using (var bridge = new LocalAiAgentBridge(
-                baseDir,
-                cfgSettings.LocalAiBridgePort,
-                llamaBaseUrlOverride: "https://mock-llama.local",
-                llmHttpClient: upstreamHttp,
-                webHttpClient: upstreamHttp,
-                searchEndpointTemplate: "https://mock-search.local/html/?q={0}"))
+            DesktopAutomationEngine.ConfirmationHandlerOverride = p =>
             {
-                bridge.Start();
-
-                using (var client = new HttpClient())
+                promptedTools.Add(p.ToolName);
+                return nextDecision;
+            };
+            DesktopAutomationEngine.OcrHandlerOverride = (dir, bounds, ct) => Task.FromResult(new OcrCaptureResult
+            {
+                Available = true,
+                CaptureBounds = bounds,
+                Blocks = new List<OcrTextBlock>
                 {
-                    // 1. Built-in dark Web Chat UI served at /
-                    string html = await client.GetStringAsync(bridge.BridgeBaseUrl + "/");
-                    Assert.Contains("GFN UNCHAINED", html);
+                    new OcrTextBlock { Text = "Install Now", Bounds = new ScreenBounds { X = 400, Y = 300, Width = 120, Height = 36 } }
+                }
+            });
+            DesktopAutomationEngine.VisionHandlerOverride = (dir, bounds, prompt, ct) => Task.FromResult(new VisionInspectResult
+            {
+                Available = true,
+                Model = "Qwen2.5-VL-3B-Mock",
+                CaptureBounds = bounds,
+                Summary = "Custom launcher window with Play icon",
+                Elements = new List<VisionElement>
+                {
+                    new VisionElement { Label = "Play Icon", Type = "icon", X = 512, Y = 384 }
+                }
+            });
 
-                    // 2. Status endpoint reports llama Ready + live tools enabled
-                    string statusJson = await client.GetStringAsync(bridge.BridgeBaseUrl + "/api/status");
-                    Dictionary<string, object> status = MiniJson.ParseObject(statusJson);
-                    Assert.True(MiniJson.GetBool(status, "bridgeReady"));
-                    Assert.Equal("Ready", MiniJson.GetString(status, "llamaState"));
-                    Assert.True(MiniJson.GetBool(status, "webToolsEnabled"));
-                    Assert.True(MiniJson.GetBool(status, "vmToolsEnabled"));
+            var fakeWeb = new FakeWebSearchHandler();
 
-                    // 3. Full agentic turn: web_search -> fetch_url -> write_file -> final reply
-                    string chatReq = MiniJson.Serialize(new Dictionary<string, object>
+            try
+            {
+                using (var webHttp = new HttpClient(fakeWeb))
+                using (var mcp = new LocalAiMcpServer(
+                    baseDir,
+                    mcpPort,
+                    webHttpClient: webHttp,
+                    searchEndpointTemplate: "https://mock-search.local/html/?q={0}"))
+                {
+                    mcp.Start();
+
+                    using (var client = new HttpClient())
                     {
-                        ["message"] = "Search docs, fetch page, and save summary to disk."
-                    });
-                    using (var content = new StringContent(chatReq, Encoding.UTF8, "application/json"))
-                    using (HttpResponseMessage resp = await client.PostAsync(bridge.BridgeBaseUrl + "/api/chat", content))
-                    {
-                        string respBody = await resp.Content.ReadAsStringAsync();
-                        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
-
-                        Dictionary<string, object> data = MiniJson.ParseObject(respBody);
-                        string chatId = MiniJson.GetString(data, "chatId");
-                        Assert.False(string.IsNullOrEmpty(chatId));
-                        Assert.Contains("Blackwell 48GB", MiniJson.GetString(data, "reply"));
-
-                        var toolEvents = data["toolEvents"] as List<object>;
-                        Assert.NotNull(toolEvents);
-                        Assert.Equal(3, toolEvents.Count);
-
-                        // Verify write_file tool actually wrote to disk and chat persisted under LocalAI\chats\
-                        Assert.True(File.Exists(targetFile));
-                        Assert.Equal("Saved by Local AI Agent", File.ReadAllText(targetFile));
-                        Assert.True(File.Exists(LocalAiAgentBridge.GetChatFilePath(baseDir, chatId)));
-
-                        // Verify GET /api/chats and GET /api/chats/<id>
-                        string listJson = await client.GetStringAsync(bridge.BridgeBaseUrl + "/api/chats");
-                        Assert.Contains(chatId, listJson);
-
-                        string loadedChatJson = await client.GetStringAsync(bridge.BridgeBaseUrl + "/api/chats/" + chatId);
-                        Assert.Contains("Blackwell 48GB", loadedChatJson);
-
-                        // Delete chat cleanly
-                        using (HttpResponseMessage delResp = await client.DeleteAsync(bridge.BridgeBaseUrl + "/api/chats/" + chatId))
+                        // 1. MCP Streamable HTTP initialize
+                        string initJson = MiniJson.Serialize(new Dictionary<string, object>
                         {
-                            Assert.Equal(HttpStatusCode.OK, delResp.StatusCode);
+                            ["jsonrpc"] = "2.0",
+                            ["id"] = 1,
+                            ["method"] = "initialize",
+                            ["params"] = new Dictionary<string, object> { ["protocolVersion"] = "2024-11-05" }
+                        });
+                        using (HttpResponseMessage initResp = await client.PostAsync(mcp.EndpointUrl, new StringContent(initJson, Encoding.UTF8, "application/json")))
+                        {
+                            Assert.Equal(HttpStatusCode.OK, initResp.StatusCode);
+                            Assert.True(initResp.Headers.Contains("Mcp-Session-Id"));
+                            string body = await initResp.Content.ReadAsStringAsync();
+                            Assert.Contains("gfn-unchained-desktop-mcp", body);
                         }
-                        Assert.False(File.Exists(LocalAiAgentBridge.GetChatFilePath(baseDir, chatId)));
+
+                        // 2. tools/list exposes web, PC, and desktop control tools
+                        string listReq = MiniJson.Serialize(new Dictionary<string, object>
+                        {
+                            ["jsonrpc"] = "2.0",
+                            ["id"] = 2,
+                            ["method"] = "tools/list",
+                            ["params"] = new Dictionary<string, object>()
+                        });
+                        using (HttpResponseMessage listResp = await client.PostAsync(mcp.EndpointUrl, new StringContent(listReq, Encoding.UTF8, "application/json")))
+                        {
+                            string listBody = await listResp.Content.ReadAsStringAsync();
+                            Assert.Contains("web_search", listBody);
+                            Assert.Contains("run_command", listBody);
+                            Assert.Contains("get_ui_tree", listBody);
+                            Assert.Contains("screen_ocr", listBody);
+                            Assert.Contains("vision_inspect", listBody);
+                            Assert.Contains("click", listBody);
+                            Assert.Contains("press_keys", listBody);
+                        }
+
+                        // 3. get_ui_tree on empty/custom-rendered window auto-triggers Tier 1 OCR + Tier 2 Vision fallback
+                        McpToolCallResult treeRes = await mcp.ExecuteToolAsync(
+                            "get_ui_tree",
+                            new Dictionary<string, object>(),
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: false,
+                            CancellationToken.None);
+                        Assert.False(treeRes.IsError);
+                        Assert.Contains("\"visualFallbackTriggered\":true", treeRes.Text);
+                        Assert.Contains("Install Now", treeRes.Text);
+                        Assert.Contains("Play Icon", treeRes.Text);
+
+                        // 4. Sensitive action in "Confirm sensitive actions" mode prompts & denies when user clicks Deny
+                        McpToolCallResult deniedClick = await mcp.ExecuteToolAsync(
+                            "click",
+                            new Dictionary<string, object> { ["x"] = 460, ["y"] = 318 },
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: false,
+                            CancellationToken.None);
+                        Assert.True(deniedClick.IsError);
+                        Assert.Contains("denied", deniedClick.Text, StringComparison.OrdinalIgnoreCase);
+                        Assert.Contains("click", promptedTools);
+
+                        // 5. Sensitive action succeeds when allowed; Full Auto runs without prompting
+                        nextDecision = ActionConfirmationOutcome.Allowed;
+                        string outFile = Path.Combine(baseDir, "mcp-written.txt");
+                        McpToolCallResult allowedWrite = await mcp.ExecuteToolAsync(
+                            "write_file",
+                            new Dictionary<string, object> { ["path"] = outFile, ["content"] = "MCP OK" },
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: false,
+                            CancellationToken.None);
+                        Assert.False(allowedWrite.IsError);
+                        Assert.Equal("MCP OK", File.ReadAllText(outFile));
+
+                        int promptsBeforeFullAuto = promptedTools.Count;
+                        McpToolCallResult fullAutoCmd = await mcp.ExecuteToolAsync(
+                            "run_command",
+                            new Dictionary<string, object> { ["command"] = "echo GFN_MCP_FULL_AUTO" },
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: true,
+                            CancellationToken.None);
+                        Assert.False(fullAutoCmd.IsError);
+                        Assert.Contains("GFN_MCP_FULL_AUTO", fullAutoCmd.Text);
+                        Assert.Equal(promptsBeforeFullAuto, promptedTools.Count);
+
+                        // 6. Global Emergency Stop (Ctrl+Alt+Esc) immediately disables Full Auto on disk and halts GUI automation
+                        Settings.Current.LocalAiDesktopControlFullAuto = true;
+                        Settings.Save();
+                        LocalAiManager.SaveConfig(baseDir, Settings.Current);
+
+                        DesktopAutomationEngine.TriggerEmergencyStop(baseDir);
+                        Assert.True(DesktopAutomationEngine.IsEmergencyStopActive);
+                        Assert.False(Settings.Current.LocalAiDesktopControlFullAuto);
+                        Assert.False(LocalAiManager.LoadConfig(baseDir).DesktopControlFullAuto);
+
+                        McpToolCallResult blockedByStop = await mcp.ExecuteToolAsync(
+                            "click",
+                            new Dictionary<string, object> { ["x"] = 100, ["y"] = 100 },
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: true,
+                            CancellationToken.None);
+                        Assert.True(blockedByStop.IsError);
+                        Assert.Contains("Emergency Stop", blockedByStop.Text, StringComparison.OrdinalIgnoreCase);
+
+                        // 7. Web search & fetch via MCP
+                        McpToolCallResult searchRes = await mcp.ExecuteToolAsync(
+                            "web_search",
+                            new Dictionary<string, object> { ["query"] = "RTX 5080" },
+                            pcToolsEnabled: true,
+                            desktopControlEnabled: true,
+                            fullAutoEnabled: false,
+                            CancellationToken.None);
+                        Assert.False(searchRes.IsError);
+                        Assert.Contains("GPU Spec", searchRes.Text);
                     }
                 }
-
-                // 4. Verify autonomous VM tools are blocked when toggle is disabled
-                AgentToolExecutionResult blockedWrite = await bridge.ExecuteToolCallAsync(
-                    "write_file",
-                    MiniJson.Serialize(new Dictionary<string, object> { ["path"] = targetFile + ".blocked", ["content"] = "nope" }),
-                    webToolsEnabled: true,
-                    vmToolsEnabled: false,
-                    CancellationToken.None);
-                Assert.False(blockedWrite.Succeeded);
-                Assert.Contains("disabled", blockedWrite.Output, StringComparison.OrdinalIgnoreCase);
-                Assert.False(File.Exists(targetFile + ".blocked"));
-
-                // 5. Verify run_command executes cleanly when VM tools are enabled
-                AgentToolExecutionResult cmdResult = await bridge.ExecuteToolCallAsync(
-                    "run_command",
-                    MiniJson.Serialize(new Dictionary<string, object> { ["command"] = "echo GFN_BRIDGE_OK" }),
-                    webToolsEnabled: true,
-                    vmToolsEnabled: true,
-                    CancellationToken.None);
-                Assert.True(cmdResult.Succeeded);
-                Assert.Contains("GFN_BRIDGE_OK", cmdResult.Output);
+            }
+            finally
+            {
+                DesktopAutomationEngine.ConfirmationHandlerOverride = null;
+                DesktopAutomationEngine.OcrHandlerOverride = null;
+                DesktopAutomationEngine.VisionHandlerOverride = null;
+                DesktopAutomationEngine.ResetEmergencyStop();
             }
         }
 
@@ -1619,18 +1916,11 @@ namespace OpenGFN.Tests
             finally { tcp.Stop(); }
         }
 
-        private sealed class FakeAgentBridgeUpstreamHandler : HttpMessageHandler
+        private sealed class FakeWebSearchHandler : HttpMessageHandler
         {
-            private readonly string _targetFilePath;
-            private int _llmTurn;
-
-            public FakeAgentBridgeUpstreamHandler(string targetFilePath) => _targetFilePath = targetFilePath;
-
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 string host = request.RequestUri.Host;
-                string path = request.RequestUri.AbsolutePath;
-
                 if (host == "mock-search.local")
                 {
                     string ddg = "<html><body><a class=\"result__a\" href=\"https://mock-web.local/spec\">GPU Spec</a><a class=\"result__snippet\">Blackwell 48GB info</a></body></html>";
@@ -1641,83 +1931,6 @@ namespace OpenGFN.Tests
                 {
                     string page = "<html><head><title>GPU Spec</title></head><body><p>RTX 5080 Blackwell 48GB VRAM verified.</p></body></html>";
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page, Encoding.UTF8, "text/html") });
-                }
-
-                if (host == "mock-llama.local" && path == "/health")
-                {
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"status\":\"ok\"}", Encoding.UTF8, "application/json") });
-                }
-
-                if (host == "mock-llama.local" && path == "/v1/chat/completions")
-                {
-                    _llmTurn++;
-                    Dictionary<string, object> msg;
-                    if (_llmTurn == 1)
-                    {
-                        msg = new Dictionary<string, object>
-                        {
-                            ["role"] = "assistant",
-                            ["content"] = null,
-                            ["tool_calls"] = new List<object>
-                            {
-                                new Dictionary<string, object>
-                                {
-                                    ["id"] = "call_1",
-                                    ["type"] = "function",
-                                    ["function"] = new Dictionary<string, object>
-                                    {
-                                        ["name"] = "web_search",
-                                        ["arguments"] = MiniJson.Serialize(new Dictionary<string, object> { ["query"] = "RTX 5080 Blackwell" })
-                                    }
-                                }
-                            }
-                        };
-                    }
-                    else if (_llmTurn == 2)
-                    {
-                        msg = new Dictionary<string, object>
-                        {
-                            ["role"] = "assistant",
-                            ["content"] = null,
-                            ["tool_calls"] = new List<object>
-                            {
-                                new Dictionary<string, object>
-                                {
-                                    ["id"] = "call_2",
-                                    ["type"] = "function",
-                                    ["function"] = new Dictionary<string, object>
-                                    {
-                                        ["name"] = "fetch_url",
-                                        ["arguments"] = MiniJson.Serialize(new Dictionary<string, object> { ["url"] = "https://mock-web.local/spec" })
-                                    }
-                                },
-                                new Dictionary<string, object>
-                                {
-                                    ["id"] = "call_3",
-                                    ["type"] = "function",
-                                    ["function"] = new Dictionary<string, object>
-                                    {
-                                        ["name"] = "write_file",
-                                        ["arguments"] = MiniJson.Serialize(new Dictionary<string, object> { ["path"] = _targetFilePath, ["content"] = "Saved by Local AI Agent" })
-                                    }
-                                }
-                            }
-                        };
-                    }
-                    else
-                    {
-                        msg = new Dictionary<string, object>
-                        {
-                            ["role"] = "assistant",
-                            ["content"] = "Verified Blackwell 48GB VRAM from live web fetch and saved summary to disk."
-                        };
-                    }
-
-                    string json = MiniJson.Serialize(new Dictionary<string, object>
-                    {
-                        ["choices"] = new List<object> { new Dictionary<string, object> { ["index"] = 0, ["message"] = msg } }
-                    });
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
                 }
 
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));

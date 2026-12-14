@@ -75,7 +75,7 @@ namespace OpenGFN.Desktop
         private Label _lblGeminiStatus;
         private Label _lblGeminiJunctionStatus;
 
-        // Local AI Runner (Qwen3-Coder-30B-A3B Abliterated / llama.cpp CUDA + Agent Bridge)
+        // Local AI Runner (Qwen3-Coder-30B-A3B Abliterated / llama.cpp CUDA + Cherry Studio + Desktop MCP)
         private Label _lblLocalAiStatus;
         private Label _lblLocalAiPortBadge;
         private Label _lblLocalAiProgress;
@@ -83,14 +83,17 @@ namespace OpenGFN.Desktop
         private Button _btnLocalAiInstall;
         private Button _btnLocalAiStartStop;
         private Button _btnLocalAiOpenChat;
+        private Button _btnLocalAiVision;
         private Button _btnLocalAiOpenDir;
         private Button _btnLocalAiOpenLog;
         private Button _btnLocalAiSwitchUncensored;
         private CheckBox _chkLocalAiAutoStart;
-        private CheckBox _chkLocalAiWebTools;
-        private CheckBox _chkLocalAiAutonomousTools;
+        private CheckBox _chkLocalAiPcTools;
+        private CheckBox _chkLocalAiDesktopControl;
+        private ComboBox _cmbLocalAiConfirmMode;
+        private Label _lblLocalAiEmergencyHint;
         private TextBox _txtLocalAiPort;
-        private TextBox _txtLocalAiBridgePort;
+        private TextBox _txtLocalAiMcpPort;
         private ComboBox _cmbLocalAiContext;
         private TextBox _txtLocalAiGpuLayers;
         private TextBox _txtLocalAiModelUrl;
@@ -100,6 +103,7 @@ namespace OpenGFN.Desktop
         private System.Windows.Forms.Timer _localAiTimer;
         private CancellationTokenSource _localAiInstallCts;
         private bool _localAiInstalling;
+        private bool _suppressLocalAiEvents;
         private int _localAiStatusRefreshInFlight;
         private LocalAiServerState _lastLocalAiState = LocalAiServerState.NotInstalled;
 
@@ -2129,17 +2133,17 @@ namespace OpenGFN.Desktop
         {
             var page = new Panel();
 
-            var lblHeader = CreateSectionLabel("Local AI Runner (Qwen3-Coder Abliterated Q8_0  •  CUDA + Web && VM Tools)", new Point(18, 6));
+            var lblHeader = CreateSectionLabel("Local AI Runner (Qwen3-Coder Abliterated Q8_0  •  Cherry Studio + Desktop Control)", new Point(18, 4));
 
-            // --- Card 1: Status, Download Progress & Lifecycle Actions (548 x 136) ---
-            var statusCard = CreateMetricCard(new Point(18, 30), new Size(548, 136));
+            // --- Card 1: Status, Download Progress, Lifecycle & Automation Controls (548 x 156) ---
+            var statusCard = CreateMetricCard(new Point(18, 26), new Size(548, 156));
 
             _lblLocalAiStatus = new Label
             {
                 Text = "Checking Local AI installation...",
-                Location = new Point(12, 7),
-                Size = new Size(328, 18),
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                Location = new Point(12, 6),
+                Size = new Size(328, 17),
+                Font = new Font("Segoe UI", 8.7f, FontStyle.Bold),
                 ForeColor = TextMuted,
                 AutoEllipsis = true,
                 UseMnemonic = false
@@ -2147,10 +2151,10 @@ namespace OpenGFN.Desktop
 
             _lblLocalAiPortBadge = new Label
             {
-                Text = $":{Settings.Current.LocalAiPort} API • :{Settings.Current.LocalAiBridgePort} Chat",
-                Location = new Point(342, 8),
+                Text = $":{Settings.Current.LocalAiPort} API • :{Settings.Current.LocalAiMcpPort} MCP",
+                Location = new Point(342, 7),
                 Size = new Size(194, 16),
-                Font = new Font("Consolas", 8.1f, FontStyle.Bold),
+                Font = new Font("Consolas", 8.0f, FontStyle.Bold),
                 ForeColor = Emerald,
                 TextAlign = ContentAlignment.TopRight,
                 UseMnemonic = false
@@ -2159,9 +2163,9 @@ namespace OpenGFN.Desktop
             _lblLocalAiProgress = new Label
             {
                 Text = $"Storage: {LocalAiManager.GetRootDir(_baseDirectory)}",
-                Location = new Point(12, 26),
-                Size = new Size(524, 16),
-                Font = new Font("Consolas", 7.8f),
+                Location = new Point(12, 24),
+                Size = new Size(524, 15),
+                Font = new Font("Consolas", 7.7f),
                 ForeColor = TextMuted,
                 AutoEllipsis = true,
                 UseMnemonic = false
@@ -2169,116 +2173,177 @@ namespace OpenGFN.Desktop
 
             _barLocalAiProgress = new DarkProgressBar
             {
-                Location = new Point(12, 44),
-                Size = new Size(524, 8),
+                Location = new Point(12, 41),
+                Size = new Size(524, 7),
                 FillColorOverride = Emerald
             };
 
-            _btnLocalAiInstall = CreatePrimaryButton("⬇  Install", new Point(12, 58), new Size(112, 28));
+            _btnLocalAiInstall = CreatePrimaryButton("⬇ Install", new Point(12, 53), new Size(88, 26));
+            _btnLocalAiInstall.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             _btnLocalAiInstall.Click += async (s, e) => await HandleLocalAiInstallClickAsync();
 
-            _btnLocalAiStartStop = CreateCardButton("▶  Start Server", new Point(130, 58), new Size(122, 28));
+            _btnLocalAiStartStop = CreateCardButton("▶ Start", new Point(105, 53), new Size(96, 26));
+            _btnLocalAiStartStop.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             _btnLocalAiStartStop.Click += (s, e) => HandleLocalAiStartStopClick();
 
-            _btnLocalAiOpenChat = CreateCardButton("💬  Open Chat UI", new Point(258, 58), new Size(134, 28));
+            _btnLocalAiOpenChat = CreateCardButton("💬 Open Chat", new Point(206, 53), new Size(108, 26));
+            _btnLocalAiOpenChat.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             _btnLocalAiOpenChat.Click += async (s, e) => await HandleLocalAiOpenChatClickAsync();
 
-            _btnLocalAiOpenDir = CreateCardButton("📂 Dir", new Point(398, 58), new Size(66, 28));
-            _btnLocalAiOpenDir.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _btnLocalAiVision = CreateCardButton("👁 Vision", new Point(319, 53), new Size(105, 26));
+            _btnLocalAiVision.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
+            _btnLocalAiVision.Click += async (s, e) => await HandleInstallVisionModelClickAsync();
+
+            _btnLocalAiOpenDir = CreateCardButton("📂 Dir", new Point(429, 53), new Size(51, 26));
+            _btnLocalAiOpenDir.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
             _btnLocalAiOpenDir.Click += (s, e) => OpenDirectoryInPortableExplorer(LocalAiManager.GetRootDir(_baseDirectory));
 
-            _btnLocalAiOpenLog = CreateCardButton("📜 Log", new Point(470, 58), new Size(66, 28));
-            _btnLocalAiOpenLog.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _btnLocalAiOpenLog = CreateCardButton("📜 Log", new Point(485, 53), new Size(51, 26));
+            _btnLocalAiOpenLog.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
             _btnLocalAiOpenLog.Click += (s, e) => OpenLogViewer(LocalAiManager.GetServerLogPath(_baseDirectory), "Local AI Server Log");
 
             _chkLocalAiAutoStart = new CheckBox
             {
-                Text = "Auto-start Local AI && Agent Bridge on boot (once installed on I:\\)",
+                Text = "Auto-start Local AI && MCP on boot",
                 Checked = Settings.Current.LocalAiAutoStart,
-                Location = new Point(12, 92),
+                Location = new Point(12, 85),
                 AutoSize = true,
-                Font = new Font("Segoe UI", 8.2f)
+                Font = new Font("Segoe UI", 8.1f)
+            };
+            _chkLocalAiAutoStart.CheckedChanged += (s, e) => { if (!_suppressLocalAiEvents) SaveLocalAiPreferencesOnly(); };
+
+            _chkLocalAiPcTools = new CheckBox
+            {
+                Text = "PC Tools (Files && pwsh.exe)",
+                Checked = Settings.Current.LocalAiPcToolsEnabled,
+                Location = new Point(270, 85),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 8.1f)
+            };
+            _chkLocalAiPcTools.CheckedChanged += (s, e) => { if (!_suppressLocalAiEvents) SaveLocalAiPreferencesOnly(); };
+
+            _chkLocalAiDesktopControl = new CheckBox
+            {
+                Text = "Enable Desktop GUI Control (UI Automation + OCR + Vision fallback)",
+                Checked = Settings.Current.LocalAiDesktopControlEnabled,
+                Location = new Point(12, 105),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 8.1f)
+            };
+            _chkLocalAiDesktopControl.CheckedChanged += (s, e) =>
+            {
+                if (_suppressLocalAiEvents) return;
+                if (_chkLocalAiDesktopControl.Checked)
+                    DesktopAutomationEngine.ResetEmergencyStop();
+                SaveLocalAiPreferencesOnly();
+                UpdateDesktopControlModeUi();
             };
 
-            _chkLocalAiWebTools = new CheckBox
+            var lblConfirmMode = new Label
             {
-                Text = "Live Web Search && URL Fetch",
-                Checked = Settings.Current.LocalAiWebToolsEnabled,
-                Location = new Point(12, 113),
+                Text = "Control Mode:",
+                Location = new Point(12, 130),
                 AutoSize = true,
-                Font = new Font("Segoe UI", 8.2f)
+                Font = new Font("Segoe UI", 8.1f),
+                ForeColor = TextMuted
             };
-            _chkLocalAiWebTools.CheckedChanged += (s, e) => SaveLocalAiPreferencesOnly();
 
-            _chkLocalAiAutonomousTools = new CheckBox
+            _cmbLocalAiConfirmMode = new ComboBox
             {
-                Text = "Autonomous VM Tools (Read/Write Files && pwsh.exe)",
-                Checked = Settings.Current.LocalAiAutonomousTools,
-                Location = new Point(214, 113),
-                AutoSize = true,
-                Font = new Font("Segoe UI", 8.2f)
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new Point(98, 126),
+                Width = 228,
+                BackColor = InputBg,
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 8.1f)
             };
-            _chkLocalAiAutonomousTools.CheckedChanged += (s, e) => SaveLocalAiPreferencesOnly();
+            _cmbLocalAiConfirmMode.Items.AddRange(new object[]
+            {
+                "Confirm sensitive actions (Default)",
+                "Full Auto (Unattended)"
+            });
+            _cmbLocalAiConfirmMode.SelectedIndex = Settings.Current.LocalAiDesktopControlFullAuto ? 1 : 0;
+            _cmbLocalAiConfirmMode.SelectedIndexChanged += (s, e) =>
+            {
+                if (_suppressLocalAiEvents) return;
+                if (_cmbLocalAiConfirmMode.SelectedIndex == 1)
+                    DesktopAutomationEngine.ResetEmergencyStop();
+                SaveLocalAiPreferencesOnly();
+                UpdateDesktopControlModeUi();
+            };
+
+            _lblLocalAiEmergencyHint = new Label
+            {
+                Text = "Emergency Stop: Ctrl+Alt+Esc",
+                Location = new Point(332, 130),
+                Size = new Size(204, 16),
+                Font = new Font("Consolas", 8.0f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(251, 191, 36),
+                TextAlign = ContentAlignment.TopRight,
+                UseMnemonic = false
+            };
 
             statusCard.Controls.AddRange(new Control[]
             {
                 _lblLocalAiStatus, _lblLocalAiPortBadge, _lblLocalAiProgress, _barLocalAiProgress,
-                _btnLocalAiInstall, _btnLocalAiStartStop, _btnLocalAiOpenChat, _btnLocalAiOpenDir, _btnLocalAiOpenLog,
-                _chkLocalAiAutoStart, _chkLocalAiWebTools, _chkLocalAiAutonomousTools
+                _btnLocalAiInstall, _btnLocalAiStartStop, _btnLocalAiOpenChat, _btnLocalAiVision, _btnLocalAiOpenDir, _btnLocalAiOpenLog,
+                _chkLocalAiAutoStart, _chkLocalAiPcTools, _chkLocalAiDesktopControl,
+                lblConfirmMode, _cmbLocalAiConfirmMode, _lblLocalAiEmergencyHint
             });
 
-            // --- Card 2: Runtime & Model Configuration (548 x 158) ---
-            var configCard = CreateMetricCard(new Point(18, 172), new Size(548, 158));
+            // --- Card 2: Runtime & Model Configuration (548 x 152) ---
+            var configCard = CreateMetricCard(new Point(18, 188), new Size(548, 152));
 
             var lblConfigTitle = new Label
             {
                 Text = "RUNTIME && UNCENSORED MODEL (48 GB VRAM  •  FULL GPU)",
-                Location = new Point(12, 7),
+                Location = new Point(12, 6),
                 Size = new Size(364, 15),
                 Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
                 ForeColor = Emerald
             };
 
-            _btnLocalAiSwitchUncensored = CreateCardButton("🔓 Switch Uncensored", new Point(382, 4), new Size(154, 22));
-            _btnLocalAiSwitchUncensored.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            _btnLocalAiSwitchUncensored = CreateCardButton("🔓 Switch Uncensored", new Point(382, 4), new Size(154, 21));
+            _btnLocalAiSwitchUncensored.Font = new Font("Segoe UI", 7.7f, FontStyle.Bold);
             _btnLocalAiSwitchUncensored.ForeColor = Emerald;
             _btnLocalAiSwitchUncensored.Click += async (s, e) => await HandleSwitchUncensoredModelClickAsync();
 
             var lblPort = new Label
             {
                 Text = "API:",
-                Location = new Point(12, 31),
+                Location = new Point(12, 30),
                 AutoSize = true,
-                Font = new Font("Segoe UI", 8.3f),
+                Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiPort = CreateTextBox(Settings.Current.LocalAiPort.ToString(CultureInfo.InvariantCulture), new Point(42, 28), 52);
+            _txtLocalAiPort = CreateTextBox(Settings.Current.LocalAiPort.ToString(CultureInfo.InvariantCulture), new Point(42, 27), 52);
             _txtLocalAiPort.TextChanged += (s, e) => UpdateLocalAiBadgesFromInputs();
 
-            var lblBridgePort = new Label
+            var lblMcpPort = new Label
             {
-                Text = "Bridge:",
-                Location = new Point(102, 31),
+                Text = "MCP:",
+                Location = new Point(102, 30),
                 AutoSize = true,
-                Font = new Font("Segoe UI", 8.3f),
+                Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiBridgePort = CreateTextBox(Settings.Current.LocalAiBridgePort.ToString(CultureInfo.InvariantCulture), new Point(148, 28), 52);
-            _txtLocalAiBridgePort.TextChanged += (s, e) => UpdateLocalAiBadgesFromInputs();
+            _txtLocalAiMcpPort = CreateTextBox(Settings.Current.LocalAiMcpPort.ToString(CultureInfo.InvariantCulture), new Point(138, 27), 52);
+            _txtLocalAiMcpPort.TextChanged += (s, e) => UpdateLocalAiBadgesFromInputs();
 
             var lblCtx = new Label
             {
                 Text = "Ctx (-c):",
-                Location = new Point(208, 31),
+                Location = new Point(198, 30),
                 AutoSize = true,
-                Font = new Font("Segoe UI", 8.3f),
+                Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
             };
             _cmbLocalAiContext = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDown,
-                Location = new Point(260, 27),
-                Width = 84,
+                Location = new Point(250, 26),
+                Width = 86,
                 BackColor = InputBg,
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
@@ -2290,44 +2355,44 @@ namespace OpenGFN.Desktop
             var lblNgl = new Label
             {
                 Text = "GPU (-ngl):",
-                Location = new Point(352, 31),
+                Location = new Point(344, 30),
                 AutoSize = true,
-                Font = new Font("Segoe UI", 8.3f),
+                Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiGpuLayers = CreateTextBox(Settings.Current.LocalAiGpuLayers.ToString(CultureInfo.InvariantCulture), new Point(422, 28), 48);
+            _txtLocalAiGpuLayers = CreateTextBox(Settings.Current.LocalAiGpuLayers.ToString(CultureInfo.InvariantCulture), new Point(414, 27), 52);
 
             var lblFlash = new Label
             {
                 Text = "-fa on",
-                Location = new Point(478, 31),
+                Location = new Point(474, 30),
                 AutoSize = true,
-                Font = new Font("Consolas", 8.3f, FontStyle.Bold),
+                Font = new Font("Consolas", 8.2f, FontStyle.Bold),
                 ForeColor = Emerald
             };
 
             var lblModelUrl = new Label
             {
                 Text = "GGUF Download URL (default: Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated Q8_0):",
-                Location = new Point(12, 57),
-                Size = new Size(524, 16),
-                Font = new Font("Segoe UI", 8.0f),
+                Location = new Point(12, 55),
+                Size = new Size(524, 15),
+                Font = new Font("Segoe UI", 7.9f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiModelUrl = CreateTextBox(Settings.Current.LocalAiModelUrl, new Point(12, 74), 524);
+            _txtLocalAiModelUrl = CreateTextBox(Settings.Current.LocalAiModelUrl, new Point(12, 71), 524);
 
             var lblModelPath = new Label
             {
                 Text = "Local GGUF File Path Override (optional — leave blank to use LocalAI\\models\\):",
-                Location = new Point(12, 101),
-                Size = new Size(524, 16),
-                Font = new Font("Segoe UI", 8.0f),
+                Location = new Point(12, 98),
+                Size = new Size(524, 15),
+                Font = new Font("Segoe UI", 7.9f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiModelPath = CreateTextBox(Settings.Current.LocalAiModelPath, new Point(12, 119), 440);
+            _txtLocalAiModelPath = CreateTextBox(Settings.Current.LocalAiModelPath, new Point(12, 115), 440);
 
-            var btnBrowseGguf = CreateCardButton("Browse...", new Point(460, 116), new Size(76, 26));
-            btnBrowseGguf.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            var btnBrowseGguf = CreateCardButton("Browse...", new Point(460, 112), new Size(76, 26));
+            btnBrowseGguf.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             btnBrowseGguf.Click += (s, e) =>
             {
                 using (var dlg = new OpenFileDialog
@@ -2350,35 +2415,35 @@ namespace OpenGFN.Desktop
             configCard.Controls.AddRange(new Control[]
             {
                 lblConfigTitle, _btnLocalAiSwitchUncensored,
-                lblPort, _txtLocalAiPort, lblBridgePort, _txtLocalAiBridgePort,
+                lblPort, _txtLocalAiPort, lblMcpPort, _txtLocalAiMcpPort,
                 lblCtx, _cmbLocalAiContext, lblNgl, _txtLocalAiGpuLayers, lblFlash,
                 lblModelUrl, _txtLocalAiModelUrl,
                 lblModelPath, _txtLocalAiModelPath, btnBrowseGguf
             });
 
-            // --- Card 3: Unrestricted System Prompt (548 x 146) ---
-            var promptCard = CreateMetricCard(new Point(18, 336), new Size(548, 146));
+            // --- Card 3: Unrestricted System Prompt (548 x 138) ---
+            var promptCard = CreateMetricCard(new Point(18, 346), new Size(548, 138));
 
             var lblPromptTitle = new Label
             {
-                Text = "SYSTEM PROMPT (UNRESTRICTED  •  SAVED TO LocalAI\\config.json)",
-                Location = new Point(12, 7),
+                Text = "SYSTEM PROMPT (UNRESTRICTED  •  SYNCED TO CHERRY STUDIO)",
+                Location = new Point(12, 6),
                 Size = new Size(440, 15),
                 Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
                 ForeColor = Emerald
             };
 
-            var btnResetPrompt = CreateCardButton("↺ Default", new Point(460, 4), new Size(76, 22));
-            btnResetPrompt.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            var btnResetPrompt = CreateCardButton("↺ Default", new Point(460, 4), new Size(76, 21));
+            btnResetPrompt.Font = new Font("Segoe UI", 7.7f, FontStyle.Bold);
             btnResetPrompt.Click += (s, e) => _txtLocalAiSystemPrompt.Text = LocalAiManager.DefaultSystemPrompt;
 
             _txtLocalAiSystemPrompt = new TextBox
             {
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical,
-                Font = new Font("Consolas", 8.5f),
-                Location = new Point(12, 29),
-                Size = new Size(524, 86),
+                Font = new Font("Consolas", 8.4f),
+                Location = new Point(12, 27),
+                Size = new Size(524, 83),
                 BackColor = InputBg,
                 ForeColor = Color.WhiteSmoke,
                 BorderStyle = BorderStyle.FixedSingle,
@@ -2387,10 +2452,10 @@ namespace OpenGFN.Desktop
 
             _lblLocalAiApiHint = new Label
             {
-                Text = $"Agent UI: {LocalAiManager.BuildBridgeUrl(Settings.Current.LocalAiBridgePort, Settings.Current.LocalAiPort)}  •  API: :{Settings.Current.LocalAiPort}/v1  •  Chats: LocalAI\\chats\\",
-                Location = new Point(12, 121),
-                Size = new Size(524, 17),
-                Font = new Font("Consolas", 7.8f),
+                Text = $"Cherry Studio: LocalAI\\chat-data\\  •  API: :{Settings.Current.LocalAiPort}/v1  •  MCP: :{Settings.Current.LocalAiMcpPort}/mcp",
+                Location = new Point(12, 114),
+                Size = new Size(524, 16),
+                Font = new Font("Consolas", 7.7f),
                 ForeColor = TextMuted,
                 AutoEllipsis = true,
                 UseMnemonic = false
@@ -2404,10 +2469,32 @@ namespace OpenGFN.Desktop
             page.Controls.AddRange(new Control[] { lblHeader, statusCard, configCard, promptCard });
 
             UpdateLocalAiBadgesFromInputs();
+            UpdateDesktopControlModeUi();
             ApplyLocalAiState(LocalAiManager.IsInstalled(_baseDirectory, Settings.Current)
                 ? (LocalAiManager.IsServerProcessRunning() ? LocalAiServerState.LoadingModel : LocalAiServerState.Stopped)
                 : LocalAiServerState.NotInstalled);
             return page;
+        }
+
+        private void UpdateDesktopControlModeUi()
+        {
+            if (_cmbLocalAiConfirmMode == null || _cmbLocalAiConfirmMode.IsDisposed)
+                return;
+
+            _cmbLocalAiConfirmMode.Enabled = _chkLocalAiDesktopControl != null && _chkLocalAiDesktopControl.Checked;
+            if (_lblLocalAiEmergencyHint != null && !_lblLocalAiEmergencyHint.IsDisposed)
+            {
+                if (DesktopAutomationEngine.IsEmergencyStopActive)
+                {
+                    _lblLocalAiEmergencyHint.Text = "STOPPED (Ctrl+Alt+Esc)";
+                    _lblLocalAiEmergencyHint.ForeColor = Color.FromArgb(248, 113, 113);
+                }
+                else
+                {
+                    _lblLocalAiEmergencyHint.Text = "Emergency Stop: Ctrl+Alt+Esc";
+                    _lblLocalAiEmergencyHint.ForeColor = Color.FromArgb(251, 191, 36);
+                }
+            }
         }
 
         private void ReloadLocalAiInputsFromSettings()
@@ -2415,17 +2502,27 @@ namespace OpenGFN.Desktop
             if (_chkLocalAiAutoStart == null || _chkLocalAiAutoStart.IsDisposed)
                 return;
 
-            _chkLocalAiAutoStart.Checked = Settings.Current.LocalAiAutoStart;
-            _chkLocalAiWebTools.Checked = Settings.Current.LocalAiWebToolsEnabled;
-            _chkLocalAiAutonomousTools.Checked = Settings.Current.LocalAiAutonomousTools;
-            _txtLocalAiPort.Text = Settings.Current.LocalAiPort.ToString(CultureInfo.InvariantCulture);
-            _txtLocalAiBridgePort.Text = Settings.Current.LocalAiBridgePort.ToString(CultureInfo.InvariantCulture);
-            _cmbLocalAiContext.Text = Settings.Current.LocalAiContextSize.ToString(CultureInfo.InvariantCulture);
-            _txtLocalAiGpuLayers.Text = Settings.Current.LocalAiGpuLayers.ToString(CultureInfo.InvariantCulture);
-            _txtLocalAiModelUrl.Text = Settings.Current.LocalAiModelUrl ?? LocalAiManager.DefaultModelUrl;
-            _txtLocalAiModelPath.Text = Settings.Current.LocalAiModelPath ?? string.Empty;
-            _txtLocalAiSystemPrompt.Text = Settings.Current.LocalAiSystemPrompt ?? string.Empty;
+            _suppressLocalAiEvents = true;
+            try
+            {
+                _chkLocalAiAutoStart.Checked = Settings.Current.LocalAiAutoStart;
+                _chkLocalAiPcTools.Checked = Settings.Current.LocalAiPcToolsEnabled;
+                _chkLocalAiDesktopControl.Checked = Settings.Current.LocalAiDesktopControlEnabled;
+                _cmbLocalAiConfirmMode.SelectedIndex = Settings.Current.LocalAiDesktopControlFullAuto ? 1 : 0;
+                _txtLocalAiPort.Text = Settings.Current.LocalAiPort.ToString(CultureInfo.InvariantCulture);
+                _txtLocalAiMcpPort.Text = Settings.Current.LocalAiMcpPort.ToString(CultureInfo.InvariantCulture);
+                _cmbLocalAiContext.Text = Settings.Current.LocalAiContextSize.ToString(CultureInfo.InvariantCulture);
+                _txtLocalAiGpuLayers.Text = Settings.Current.LocalAiGpuLayers.ToString(CultureInfo.InvariantCulture);
+                _txtLocalAiModelUrl.Text = Settings.Current.LocalAiModelUrl ?? LocalAiManager.DefaultModelUrl;
+                _txtLocalAiModelPath.Text = Settings.Current.LocalAiModelPath ?? string.Empty;
+                _txtLocalAiSystemPrompt.Text = Settings.Current.LocalAiSystemPrompt ?? string.Empty;
+            }
+            finally
+            {
+                _suppressLocalAiEvents = false;
+            }
             UpdateLocalAiBadgesFromInputs();
+            UpdateDesktopControlModeUi();
         }
 
         private void SaveLocalAiPreferencesOnly()
@@ -2434,17 +2531,19 @@ namespace OpenGFN.Desktop
                 return;
 
             Settings.Current.LocalAiAutoStart = _chkLocalAiAutoStart.Checked;
-            if (_chkLocalAiWebTools != null && !_chkLocalAiWebTools.IsDisposed)
-                Settings.Current.LocalAiWebToolsEnabled = _chkLocalAiWebTools.Checked;
-            if (_chkLocalAiAutonomousTools != null && !_chkLocalAiAutonomousTools.IsDisposed)
-                Settings.Current.LocalAiAutonomousTools = _chkLocalAiAutonomousTools.Checked;
+            if (_chkLocalAiPcTools != null && !_chkLocalAiPcTools.IsDisposed)
+                Settings.Current.LocalAiPcToolsEnabled = _chkLocalAiPcTools.Checked;
+            if (_chkLocalAiDesktopControl != null && !_chkLocalAiDesktopControl.IsDisposed)
+                Settings.Current.LocalAiDesktopControlEnabled = _chkLocalAiDesktopControl.Checked;
+            if (_cmbLocalAiConfirmMode != null && !_cmbLocalAiConfirmMode.IsDisposed)
+                Settings.Current.LocalAiDesktopControlFullAuto = _cmbLocalAiConfirmMode.SelectedIndex == 1;
 
             if (int.TryParse(_txtLocalAiPort.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int port))
                 Settings.Current.LocalAiPort = LocalAiManager.ClampPort(port);
 
-            if (_txtLocalAiBridgePort != null &&
-                int.TryParse(_txtLocalAiBridgePort.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int bridgePort))
-                Settings.Current.LocalAiBridgePort = LocalAiManager.ClampBridgePort(bridgePort, Settings.Current.LocalAiPort);
+            if (_txtLocalAiMcpPort != null &&
+                int.TryParse(_txtLocalAiMcpPort.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int mcpPort))
+                Settings.Current.LocalAiMcpPort = LocalAiManager.ClampMcpPort(mcpPort, Settings.Current.LocalAiPort);
 
             if (int.TryParse(_cmbLocalAiContext.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int ctx))
                 Settings.Current.LocalAiContextSize = LocalAiManager.ClampContextSize(ctx);
@@ -2473,18 +2572,18 @@ namespace OpenGFN.Desktop
             int port = int.TryParse(_txtLocalAiPort?.Text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int p)
                 ? LocalAiManager.ClampPort(p)
                 : Settings.Current.LocalAiPort;
-            int bridgePort = int.TryParse(_txtLocalAiBridgePort?.Text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int bp)
-                ? LocalAiManager.ClampBridgePort(bp, port)
-                : LocalAiManager.ClampBridgePort(Settings.Current.LocalAiBridgePort, port);
+            int mcpPort = int.TryParse(_txtLocalAiMcpPort?.Text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int mp)
+                ? LocalAiManager.ClampMcpPort(mp, port)
+                : LocalAiManager.ClampMcpPort(Settings.Current.LocalAiMcpPort, port);
             int ctx = int.TryParse(_cmbLocalAiContext?.Text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int c)
                 ? LocalAiManager.ClampContextSize(c)
                 : Settings.Current.LocalAiContextSize;
 
             string ctxLabel = ctx >= 1024 ? $"{ctx / 1024}K" : $"{ctx}";
-            _lblLocalAiPortBadge.Text = $":{port} API • :{bridgePort} Chat • {ctxLabel}";
+            _lblLocalAiPortBadge.Text = $":{port} API • :{mcpPort} MCP • {ctxLabel}";
 
             if (_lblLocalAiApiHint != null && !_lblLocalAiApiHint.IsDisposed)
-                _lblLocalAiApiHint.Text = $"Agent UI: {LocalAiManager.BuildBridgeUrl(bridgePort, port)}  •  API: :{port}/v1  •  Chats: LocalAI\\chats\\";
+                _lblLocalAiApiHint.Text = $"Cherry Studio: LocalAI\\chat-data\\  •  API: :{port}/v1  •  MCP: :{mcpPort}/mcp";
         }
 
         private void TriggerLocalAiStatusRefresh()
@@ -2501,18 +2600,35 @@ namespace OpenGFN.Desktop
                 try
                 {
                     LocalAiServerState state = await LocalAiManager.GetServerStateAsync(_baseDirectory, Settings.Current, ct);
+                    LocalAiConfig diskCfg = LocalAiManager.LoadConfig(_baseDirectory);
                     if (ct.IsCancellationRequested || IsDisposed || Disposing || !IsHandleCreated)
                         return;
 
                     BeginInvoke((Action)(() =>
                     {
                         if (!IsDisposed && !Disposing && !_localAiInstalling)
+                        {
+                            // Reflect external Ctrl+Alt+Esc Emergency Stop disabling Full Auto
+                            if (diskCfg != null && diskCfg.DesktopControlFullAuto != Settings.Current.LocalAiDesktopControlFullAuto)
+                            {
+                                Settings.Current.LocalAiDesktopControlFullAuto = diskCfg.DesktopControlFullAuto;
+                                _suppressLocalAiEvents = true;
+                                try
+                                {
+                                    if (_cmbLocalAiConfirmMode != null && !_cmbLocalAiConfirmMode.IsDisposed)
+                                        _cmbLocalAiConfirmMode.SelectedIndex = diskCfg.DesktopControlFullAuto ? 1 : 0;
+                                }
+                                finally
+                                {
+                                    _suppressLocalAiEvents = false;
+                                }
+                            }
+                            UpdateDesktopControlModeUi();
                             ApplyLocalAiState(state);
+                        }
                     }));
                 }
-                catch
-                {
-                }
+                catch { }
                 finally
                 {
                     Interlocked.Exchange(ref _localAiStatusRefreshInFlight, 0);
@@ -2527,10 +2643,12 @@ namespace OpenGFN.Desktop
                 return;
 
             int port = LocalAiManager.ClampPort(Settings.Current.LocalAiPort);
-            int bridgePort = LocalAiManager.ClampBridgePort(Settings.Current.LocalAiBridgePort, port);
+            int mcpPort = LocalAiManager.ClampMcpPort(Settings.Current.LocalAiMcpPort, port);
             string resolvedModel = LocalAiManager.ResolveModelPath(_baseDirectory, Settings.Current.LocalAiModelPath, Settings.Current.LocalAiModelUrl);
             string modelName = Path.GetFileName(resolvedModel);
             bool uncensored = LocalAiManager.IsUsingUncensoredModel(Settings.Current);
+            bool chatAppReady = CherryStudioConfigurator.IsChatAppInstalled(_baseDirectory);
+            bool visionReady = LocalAiManager.IsVisionModelInstalled(_baseDirectory);
 
             if (_btnLocalAiSwitchUncensored != null && !_btnLocalAiSwitchUncensored.IsDisposed)
             {
@@ -2538,50 +2656,63 @@ namespace OpenGFN.Desktop
                 _btnLocalAiSwitchUncensored.Enabled = !_localAiInstalling;
             }
 
+            if (_btnLocalAiVision != null && !_btnLocalAiVision.IsDisposed)
+            {
+                _btnLocalAiVision.Text = visionReady ? "👁 Vision Ready" : "👁 Get Vision";
+                _btnLocalAiVision.ForeColor = visionReady ? Emerald : Color.WhiteSmoke;
+                _btnLocalAiVision.Enabled = !_localAiInstalling;
+            }
+
+            string modeLabel = !Settings.Current.LocalAiDesktopControlEnabled
+                ? "GUI OFF"
+                : (Settings.Current.LocalAiDesktopControlFullAuto ? "GUI FULL AUTO" : "GUI Confirm");
+
             switch (state)
             {
                 case LocalAiServerState.NotInstalled:
-                    _lblLocalAiStatus.Text = "○  Not Installed  •  Click Install for CUDA + Abliterated Q8_0";
+                    _lblLocalAiStatus.Text = "○  Not Installed  •  Click Install for CUDA + Q8_0 + Cherry Studio";
                     _lblLocalAiStatus.ForeColor = TextMuted;
-                    _lblLocalAiProgress.Text = $"Install target: {LocalAiManager.GetRootDir(_baseDirectory)} (~33.2 GB)";
+                    _lblLocalAiProgress.Text = $"Install target: {LocalAiManager.GetRootDir(_baseDirectory)} (~33.6 GB)";
                     _barLocalAiProgress.Value = 0;
-                    _btnLocalAiInstall.Text = "⬇  Install";
-                    _btnLocalAiStartStop.Text = "▶  Start Server";
+                    _btnLocalAiInstall.Text = "⬇ Install";
+                    _btnLocalAiStartStop.Text = "▶ Start";
                     _btnLocalAiStartStop.Enabled = false;
-                    _btnLocalAiOpenChat.Enabled = false;
+                    _btnLocalAiOpenChat.Enabled = chatAppReady;
                     break;
 
                 case LocalAiServerState.Stopped:
-                    _lblLocalAiStatus.Text = $"○  Stopped  •  Installed ({modelName})";
+                    _lblLocalAiStatus.Text = chatAppReady
+                        ? $"○  Stopped  •  Installed ({modelName})"
+                        : "○  Cherry Studio missing  •  Click Install to add portable Cherry Studio";
                     _lblLocalAiStatus.ForeColor = Color.FromArgb(251, 191, 36);
                     _lblLocalAiProgress.Text = $"Ready on I:\\  •  Model: {resolvedModel}";
                     _barLocalAiProgress.Value = 100;
-                    _btnLocalAiInstall.Text = "🔄  Reinstall";
-                    _btnLocalAiStartStop.Text = "▶  Start Server";
+                    _btnLocalAiInstall.Text = chatAppReady ? "🔄 Verify" : "⬇ Install";
+                    _btnLocalAiStartStop.Text = "▶ Start";
                     _btnLocalAiStartStop.Enabled = true;
-                    _btnLocalAiOpenChat.Enabled = true;
+                    _btnLocalAiOpenChat.Enabled = chatAppReady;
                     break;
 
                 case LocalAiServerState.LoadingModel:
                     _lblLocalAiStatus.Text = $"◐  Loading model into VRAM...  •  127.0.0.1:{port}";
                     _lblLocalAiStatus.ForeColor = Color.FromArgb(251, 191, 36);
-                    _lblLocalAiProgress.Text = $"llama-server.exe + Agent Bridge (:{bridgePort}) starting with -ngl {Settings.Current.LocalAiGpuLayers} -fa on -c {Settings.Current.LocalAiContextSize}...";
+                    _lblLocalAiProgress.Text = $"llama-server.exe (:{port}) + MCP (:{mcpPort}) starting with -ngl {Settings.Current.LocalAiGpuLayers} -fa on -c {Settings.Current.LocalAiContextSize}...";
                     _barLocalAiProgress.Value = 100;
-                    _btnLocalAiInstall.Text = "🔄  Reinstall";
-                    _btnLocalAiStartStop.Text = "■  Stop Server";
+                    _btnLocalAiInstall.Text = "🔄 Verify";
+                    _btnLocalAiStartStop.Text = "■ Stop";
                     _btnLocalAiStartStop.Enabled = true;
-                    _btnLocalAiOpenChat.Enabled = true;
+                    _btnLocalAiOpenChat.Enabled = chatAppReady;
                     break;
 
                 case LocalAiServerState.Ready:
-                    _lblLocalAiStatus.Text = $"●  Running  •  Agent :{bridgePort} / API :{port}  (Ready)";
+                    _lblLocalAiStatus.Text = $"●  Running  •  API :{port}/v1  •  MCP :{mcpPort}  (Ready)";
                     _lblLocalAiStatus.ForeColor = Emerald;
-                    _lblLocalAiProgress.Text = $"Loaded: {modelName}  •  Web {(Settings.Current.LocalAiWebToolsEnabled ? "ON" : "OFF")} / VM Tools {(Settings.Current.LocalAiAutonomousTools ? "ON" : "OFF")}";
+                    _lblLocalAiProgress.Text = $"Loaded: {modelName}  •  {modeLabel}  •  Vision {(visionReady ? "ON" : "OCR only")}";
                     _barLocalAiProgress.Value = 100;
-                    _btnLocalAiInstall.Text = "🔄  Reinstall";
-                    _btnLocalAiStartStop.Text = "■  Stop Server";
+                    _btnLocalAiInstall.Text = "🔄 Verify";
+                    _btnLocalAiStartStop.Text = "■ Stop";
                     _btnLocalAiStartStop.Enabled = true;
-                    _btnLocalAiOpenChat.Enabled = true;
+                    _btnLocalAiOpenChat.Enabled = chatAppReady;
                     break;
             }
         }
@@ -2598,7 +2729,7 @@ namespace OpenGFN.Desktop
 
             DialogResult confirm = MessageBox.Show(
                 "Switch Local AI to the verified abliterated/uncensored Qwen3-Coder-30B-A3B (Q8_0, ~32.5 GB) GGUF?\n\n" +
-                "Existing llama.cpp CUDA binaries will be reused; only the uncensored GGUF will download (with resume support).",
+                "Existing llama.cpp CUDA binaries & Cherry Studio will be reused; only the uncensored GGUF will download (with resume support).",
                 "GFN Unchained — Switch to Uncensored Model",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -2609,6 +2740,87 @@ namespace OpenGFN.Desktop
             }
 
             await RunLocalAiInstallFlowAsync(skipConfirmation: true, restartIfWasRunning: wasRunning);
+        }
+
+        private async Task HandleInstallVisionModelClickAsync()
+        {
+            if (_localAiInstalling)
+                return;
+
+            SaveLocalAiPreferencesOnly();
+            bool already = LocalAiManager.IsVisionModelInstalled(_baseDirectory);
+            string msg = already
+                ? $"Tier 2 Vision GGUF (Qwen2.5-VL-3B-Instruct Q4_K_M + mmproj) is already installed in:\n{LocalAiManager.GetVisionDir(_baseDirectory)}\n\nRe-verify Vision model files?"
+                : $"Download Tier 2 Vision GGUF fallback (Qwen2.5-VL-3B-Instruct Q4_K_M + mmproj, ~2.77 GB total) into:\n{LocalAiManager.GetVisionDir(_baseDirectory)}\n\nUsed by Desktop GUI Control when a window has icons/graphics that UI Automation & Screen OCR cannot read. Downloads support resume.";
+
+            DialogResult confirm = MessageBox.Show(
+                msg,
+                "GFN Unchained — Vision Fallback Model",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes)
+                return;
+
+            _localAiInstalling = true;
+            _localAiInstallCts?.Dispose();
+            _localAiInstallCts = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
+
+            _btnLocalAiInstall.Text = "✖ Cancel";
+            _btnLocalAiStartStop.Enabled = false;
+            _btnLocalAiOpenChat.Enabled = false;
+            _btnLocalAiVision.Enabled = false;
+            if (_btnLocalAiSwitchUncensored != null) _btnLocalAiSwitchUncensored.Enabled = false;
+            _lblLocalAiStatus.Text = "⬇  Downloading Tier 2 Vision Model...";
+            _lblLocalAiStatus.ForeColor = Emerald;
+            _barLocalAiProgress.Value = 0;
+
+            var progress = new Progress<LocalAiInstallProgress>(p =>
+            {
+                if (IsDisposed || Disposing || _lblLocalAiProgress == null || _lblLocalAiProgress.IsDisposed)
+                    return;
+
+                _lblLocalAiStatus.Text = $"⬇  Vision {p.StageIndex}/{p.TotalStages}: {p.Stage}";
+                _lblLocalAiProgress.Text = p.Message;
+                _barLocalAiProgress.Value = p.Percent;
+            });
+
+            try
+            {
+                await LocalAiManager.InstallVisionModelAsync(_baseDirectory, Settings.Current, progress, _localAiInstallCts.Token);
+                if (!IsDisposed && !Disposing)
+                {
+                    MessageBox.Show(
+                        "Vision GGUF (Qwen2.5-VL-3B + mmproj) installed!\n\nDesktop GUI Control can now inspect icon-only & custom-rendered windows automatically.",
+                        "GFN Unchained — Vision Fallback",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (!IsDisposed && !Disposing)
+                    _lblLocalAiProgress.Text = "Vision model download cancelled (partial files kept for resume).";
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Vision model download failed: {ex.Message}");
+                if (!IsDisposed && !Disposing)
+                {
+                    _lblLocalAiProgress.Text = $"Vision download failed: {ex.Message}";
+                    MessageBox.Show($"Vision model download failed:\n{ex.Message}", "GFN Unchained — Vision Fallback", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                _localAiInstalling = false;
+                if (!IsDisposed && !Disposing)
+                {
+                    _btnLocalAiInstall.Enabled = true;
+                    _btnLocalAiVision.Enabled = true;
+                    if (_btnLocalAiSwitchUncensored != null) _btnLocalAiSwitchUncensored.Enabled = true;
+                    TriggerLocalAiStatusRefresh();
+                }
+            }
         }
 
         private async Task HandleLocalAiInstallClickAsync()
@@ -2631,8 +2843,8 @@ namespace OpenGFN.Desktop
                 bool alreadyInstalled = LocalAiManager.IsInstalled(_baseDirectory, Settings.Current);
                 string targetModel = LocalAiManager.ResolveModelPath(_baseDirectory, Settings.Current.LocalAiModelPath, Settings.Current.LocalAiModelUrl);
                 string confirmMsg = alreadyInstalled
-                    ? $"Verify/reinstall llama.cpp CUDA 12.4 portable and model into:\n{LocalAiManager.GetRootDir(_baseDirectory)}\n\nExisting up-to-date files will be reused."
-                    : $"Download and install llama.cpp CUDA 12.4 portable (~770 MB) and GGUF model:\n{Path.GetFileName(targetModel)}\n\nDestination: {LocalAiManager.GetRootDir(_baseDirectory)}\n\nNote: Q8_0 GGUF is ~32.5 GB. Downloads support resume if cancelled.";
+                    ? $"Verify/update llama.cpp CUDA 12.4 portable, portable Cherry Studio, and model in:\n{LocalAiManager.GetRootDir(_baseDirectory)}\n\nExisting up-to-date files will be reused."
+                    : $"Download and install:\n• llama.cpp CUDA 12.4 portable (~770 MB)\n• Portable Cherry Studio desktop app (~334 MB)\n• GGUF model: {Path.GetFileName(targetModel)} (~32.5 GB)\n\nDestination: {LocalAiManager.GetRootDir(_baseDirectory)}\nAll downloads support resume if cancelled.";
 
                 DialogResult confirm = MessageBox.Show(
                     confirmMsg,
@@ -2647,11 +2859,12 @@ namespace OpenGFN.Desktop
             _localAiInstallCts?.Dispose();
             _localAiInstallCts = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
 
-            _btnLocalAiInstall.Text = "✖  Cancel";
+            _btnLocalAiInstall.Text = "✖ Cancel";
             _btnLocalAiStartStop.Enabled = false;
             _btnLocalAiOpenChat.Enabled = false;
+            if (_btnLocalAiVision != null) _btnLocalAiVision.Enabled = false;
             if (_btnLocalAiSwitchUncensored != null) _btnLocalAiSwitchUncensored.Enabled = false;
-            _lblLocalAiStatus.Text = "⬇  Installing Local AI...";
+            _lblLocalAiStatus.Text = "⬇  Installing Local AI & Cherry Studio...";
             _lblLocalAiStatus.ForeColor = Emerald;
             _lblLocalAiProgress.Text = "Preparing download...";
             _barLocalAiProgress.Value = 0;
@@ -2682,7 +2895,7 @@ namespace OpenGFN.Desktop
                 if (!IsDisposed && !Disposing)
                 {
                     MessageBox.Show(
-                        "Local AI installation complete!\n\nA 'Local AI Chat (Qwen3-Coder)' shortcut was created on your Desktop and synced for future GFN sessions.",
+                        "Local AI & portable Cherry Studio installation complete!\n\nA 'Local AI Chat (Qwen3-Coder)' shortcut was created on your Desktop and synced for future GFN sessions.\nChats & settings persist in I:\\Apps\\GFNUnchained\\LocalAI\\chat-data\\.",
                         "GFN Unchained — Local AI",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
@@ -2708,6 +2921,7 @@ namespace OpenGFN.Desktop
                 if (!IsDisposed && !Disposing)
                 {
                     _btnLocalAiInstall.Enabled = true;
+                    if (_btnLocalAiVision != null) _btnLocalAiVision.Enabled = true;
                     if (_btnLocalAiSwitchUncensored != null) _btnLocalAiSwitchUncensored.Enabled = true;
                     TriggerLocalAiStatusRefresh();
                 }
@@ -2720,13 +2934,13 @@ namespace OpenGFN.Desktop
                 return;
 
             SaveLocalAiPreferencesOnly();
-            int bridgePort = LocalAiManager.ClampBridgePort(Settings.Current.LocalAiBridgePort, Settings.Current.LocalAiPort);
+            int mcpPort = LocalAiManager.ClampMcpPort(Settings.Current.LocalAiMcpPort, Settings.Current.LocalAiPort);
 
             if (_lastLocalAiState == LocalAiServerState.Ready ||
                 _lastLocalAiState == LocalAiServerState.LoadingModel ||
                 LocalAiManager.IsServerProcessRunning())
             {
-                LocalAiManager.StopServer(_baseDirectory, bridgePort);
+                LocalAiManager.StopServer(_baseDirectory, mcpPort);
                 ApplyLocalAiState(LocalAiServerState.Stopped);
                 return;
             }
@@ -2751,29 +2965,30 @@ namespace OpenGFN.Desktop
 
             SaveLocalAiPreferencesOnly();
             int llamaPort = LocalAiManager.ClampPort(Settings.Current.LocalAiPort);
-            int bridgePort = LocalAiManager.ClampBridgePort(Settings.Current.LocalAiBridgePort, llamaPort);
+            int mcpPort = LocalAiManager.ClampMcpPort(Settings.Current.LocalAiMcpPort, llamaPort);
 
             try
             {
-                if (!LocalAiManager.IsServerProcessRunning() && LocalAiManager.IsInstalled(_baseDirectory, Settings.Current))
+                if (!LocalAiManager.IsServerProcessRunning() &&
+                    !string.IsNullOrEmpty(LocalAiManager.FindLlamaServerExe(_baseDirectory)) &&
+                    LocalAiManager.IsModelPresent(_baseDirectory, Settings.Current))
                 {
                     LocalAiManager.StartServer(_baseDirectory, Settings.Current);
                     ApplyLocalAiState(LocalAiServerState.LoadingModel);
-                    await LocalAiManager.WaitForPortListeningAsync(bridgePort, TimeSpan.FromSeconds(4), _formCts.Token);
+                    await LocalAiManager.WaitForPortListeningAsync(mcpPort, TimeSpan.FromSeconds(4), _formCts.Token);
                 }
                 else
                 {
-                    LocalAiManager.EnsureBridgeProcessStarted(_baseDirectory, Settings.Current);
-                    await LocalAiManager.WaitForPortListeningAsync(bridgePort, TimeSpan.FromSeconds(3), _formCts.Token);
+                    LocalAiManager.EnsureMcpServerStarted(_baseDirectory, Settings.Current);
+                    await LocalAiManager.WaitForPortListeningAsync(mcpPort, TimeSpan.FromSeconds(3), _formCts.Token);
                 }
 
-                int targetPort = LocalAiManager.IsPortListeningSync(bridgePort) ? bridgePort : llamaPort;
-                LocalAiManager.OpenChatUi(_baseDirectory, targetPort);
+                CherryStudioConfigurator.LaunchChatApp(_baseDirectory, Settings.Current);
                 TriggerLocalAiStatusRefresh();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Could not open Local AI Chat UI:\n{ex.Message}", "GFN Unchained — Local AI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show($"Could not open Cherry Studio:\n{ex.Message}", "GFN Unchained — Local AI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
