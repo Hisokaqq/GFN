@@ -132,7 +132,7 @@ namespace OpenGFN.Tests
                 "{\"runStartupBatch\":false,\"steamInputEnabled\":true,\"bingWallpaper\":false}");
 
             Settings.Load(dir);
-            Assert.Equal(3, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(4, Settings.Current.SettingsSchemaVersion);
             Assert.True(Settings.Current.AutoHideConsole);
             Assert.True(Settings.Current.SessionHotkeysEnabled);
             Assert.True(Settings.Current.InstallDotNetRuntimes);
@@ -141,6 +141,7 @@ namespace OpenGFN.Tests
             Assert.True(Settings.Current.GoogleDriveAutoBackupEnabled);
             Assert.Equal(5, Settings.Current.GoogleDriveBackupIntervalMinutes);
             Assert.Equal(5, Settings.Current.GoogleDriveSnapshotsToKeep);
+            Assert.Equal(4, Settings.Current.GoogleDriveExtraFolders.Count);
 
             // Once upgraded to schema v3, explicit user opt-outs MUST persist
             Settings.Current.AutoHideConsole = false;
@@ -949,6 +950,121 @@ namespace OpenGFN.Tests
             finally
             {
                 Environment.SetEnvironmentVariable("BROWSER", prevBrowser);
+            }
+        }
+
+        [Fact]
+        public void Settings_SchemaV4_SeedsDefaultExtraFolders_AndPreservesUserEmptyList()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_SchemaV4");
+            Directory.CreateDirectory(baseDir);
+
+            // Simulate an older v3 settings.json without googleDriveExtraFolders
+            File.WriteAllText(
+                Path.Combine(baseDir, "settings.json"),
+                "{\"settingsSchemaVersion\":3,\"googleDriveAutoBackupEnabled\":true}");
+
+            Settings.Load(baseDir);
+            Assert.Equal(4, Settings.Current.SettingsSchemaVersion);
+            Assert.Contains(@"%USERPROFILE%\Documents", Settings.Current.GoogleDriveExtraFolders);
+            Assert.Contains(@"%USERPROFILE%\Saved Games", Settings.Current.GoogleDriveExtraFolders);
+            Assert.Contains(@"%USERPROFILE%\AppData\LocalLow", Settings.Current.GoogleDriveExtraFolders);
+            Assert.Contains(@"C:\Program Files (x86)\Steam\userdata", Settings.Current.GoogleDriveExtraFolders);
+
+            // User explicitly removes all folders and saves -> reloading must keep it empty
+            Settings.Current.GoogleDriveExtraFolders.Clear();
+            Settings.Save();
+
+            Settings.Load(baseDir);
+            Assert.Equal(4, Settings.Current.SettingsSchemaVersion);
+            Assert.Empty(Settings.Current.GoogleDriveExtraFolders);
+        }
+
+        [Fact]
+        public async Task GoogleDriveBackup_SupportsCustomExtraFolders_SkipsCaches_AndRestoresToOriginalPath()
+        {
+            string workspaceDir = Path.Combine(_tempRoot, "GFNUnchained_CustomBackup");
+            string customDocsDir = Path.Combine(_tempRoot, "MockC", "Users", "kiosk", "Documents");
+            string customSavedGamesDir = Path.Combine(_tempRoot, "MockC", "Users", "kiosk", "Saved Games");
+
+            Directory.CreateDirectory(workspaceDir);
+            Directory.CreateDirectory(Path.Combine(customDocsDir, "Witcher3"));
+            Directory.CreateDirectory(Path.Combine(customDocsDir, "GPUCache"));
+            Directory.CreateDirectory(Path.Combine(customSavedGamesDir, "CD Projekt Red"));
+
+            File.WriteAllText(Path.Combine(workspaceDir, "settings.json"), "{\"settingsSchemaVersion\":4}");
+            string witcherSave = Path.Combine(customDocsDir, "Witcher3", "ManualSave_1.sav");
+            string cacheJunk = Path.Combine(customDocsDir, "GPUCache", "blob.bin");
+            string cpSave = Path.Combine(customSavedGamesDir, "CD Projekt Red", "sav.dat");
+
+            File.WriteAllText(witcherSave, "geralt-level-35");
+            File.WriteAllText(cacheJunk, "should-be-skipped");
+            File.WriteAllText(cpSave, "v-night-city");
+
+            // Validate dangerous path rejections vs valid save folders
+            Assert.False(GoogleDriveBackupService.TryValidateCustomFolderPath(@"C:\", workspaceDir, out _, out _));
+            Assert.False(GoogleDriveBackupService.TryValidateCustomFolderPath(@"C:\Windows", workspaceDir, out _, out _));
+            Assert.False(GoogleDriveBackupService.TryValidateCustomFolderPath(Path.Combine(workspaceDir, "PortableApps"), workspaceDir, out _, out _));
+            Assert.True(GoogleDriveBackupService.TryValidateCustomFolderPath(@"%APPDATA%\EldenRing", workspaceDir, out string norm, out _));
+            Assert.Equal(@"%APPDATA%\EldenRing", norm);
+
+            // Drive folder names are deterministic and distinct
+            string docsDriveName = GoogleDriveBackupService.GetCustomFolderDriveName(customDocsDir);
+            string savedDriveName = GoogleDriveBackupService.GetCustomFolderDriveName(customSavedGamesDir);
+            Assert.NotEqual(docsDriveName, savedDriveName);
+
+            GoogleDriveAuth.SaveStore(workspaceDir, new GoogleDriveTokenStore
+            {
+                ClientId = "cid",
+                RefreshToken = "rt",
+                AccessToken = "valid-token",
+                ExpiresAtUtc = DateTime.UtcNow.AddHours(1).ToString("O")
+            });
+
+            var extraFolders = new List<string> { customDocsDir, customSavedGamesDir };
+            var handler = new FakeGoogleDriveHandler();
+            using (var http = new HttpClient(handler))
+            {
+                var driveClient = new GoogleDriveClient(http, "https://mock.local/drive/v3", "https://mock.local/upload/drive/v3");
+
+                // 1. Initial backup uploads Profile + 2 custom folders (3 targets total)
+                BackupRunResult run1 = await GoogleDriveBackupService.BackupAsync(
+                    workspaceDir, force: false, CancellationToken.None, snapshotsToKeepOverride: 3,
+                    driveClient: driveClient, extraFoldersOverride: extraFolders);
+                Assert.Equal(3, run1.UploadedTargets);
+                Assert.Contains($"CustomFolders/{docsDriveName}", run1.UploadedNames);
+                Assert.Contains($"CustomFolders/{savedDriveName}", run1.UploadedNames);
+
+                // 2. Unchanged second run skips all 3 targets
+                BackupRunResult run2 = await GoogleDriveBackupService.BackupAsync(
+                    workspaceDir, force: false, CancellationToken.None, snapshotsToKeepOverride: 3,
+                    driveClient: driveClient, extraFoldersOverride: extraFolders);
+                Assert.Equal(0, run2.UploadedTargets);
+                Assert.Equal(3, run2.SkippedTargets);
+
+                // 3. Delete custom saves + cache junk locally, then restore
+                File.Delete(witcherSave);
+                File.Delete(cacheJunk);
+                File.Delete(cpSave);
+
+                RestoreRunResult restored = await GoogleDriveBackupService.RestoreAsync(
+                    workspaceDir, onlyIfMissingOrOlder: true, CancellationToken.None,
+                    driveClient: driveClient, extraFoldersOverride: extraFolders);
+
+                Assert.True(File.Exists(witcherSave));
+                Assert.Equal("geralt-level-35", File.ReadAllText(witcherSave));
+                Assert.True(File.Exists(cpSave));
+                Assert.Equal("v-night-city", File.ReadAllText(cpSave));
+                Assert.False(File.Exists(cacheJunk)); // GPUCache was excluded from backup
+                Assert.True(restored.RestoredFiles >= 2);
+
+                // 4. Removing customSavedGamesDir prevents it from restoring again
+                File.Delete(cpSave);
+                var onlyDocs = new List<string> { customDocsDir };
+                await GoogleDriveBackupService.RestoreAsync(
+                    workspaceDir, onlyIfMissingOrOlder: true, CancellationToken.None,
+                    driveClient: driveClient, extraFoldersOverride: onlyDocs);
+                Assert.False(File.Exists(cpSave));
             }
         }
 

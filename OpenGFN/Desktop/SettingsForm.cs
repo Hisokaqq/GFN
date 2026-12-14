@@ -63,6 +63,11 @@ namespace OpenGFN.Desktop
         private Button _btnGDriveDisconnect;
         private Button _btnGDriveBackupNow;
         private Button _btnGDriveRestore;
+        private ListBox _lstGDriveFolders;
+        private Button _btnGDriveAddBrowse;
+        private Button _btnGDriveAddPath;
+        private Button _btnGDriveRemoveFolder;
+        private Button _btnGDriveResetFolders;
         private TextBox _txtGeminiApiKey;
         private Label _lblGeminiStatus;
         private Label _lblGeminiJunctionStatus;
@@ -886,36 +891,38 @@ namespace OpenGFN.Desktop
             var page = new Panel();
             GoogleDriveTokenStore store = GoogleDriveAuth.LoadStore(_baseDirectory);
 
-            var lblSec1 = CreateSectionLabel("Google Drive Cloud Sync (OAuth2 via Waterfox)", new Point(20, 14));
+            var lblSec1 = CreateSectionLabel("Google Drive Cloud Sync (OAuth2 via Waterfox)", new Point(20, 6));
 
             _lblGDriveStatus = new Label
             {
-                Location = new Point(22, 42),
-                Size = new Size(540, 20),
-                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+                Location = new Point(22, 28),
+                Size = new Size(534, 18),
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
                 ForeColor = TextMuted
             };
 
             var lblClientId = new Label
             {
                 Text = "OAuth Client ID (Desktop App):",
-                Location = new Point(22, 70),
+                Location = new Point(22, 48),
                 AutoSize = true,
+                Font = new Font("Segoe UI", 8.4f),
                 ForeColor = TextMuted
             };
-            _txtGDriveClientId = CreateTextBox(store.ClientId, new Point(22, 90), 262);
+            _txtGDriveClientId = CreateTextBox(store.ClientId, new Point(22, 65), 263);
 
             var lblClientSecret = new Label
             {
                 Text = "Client Secret (optional):",
-                Location = new Point(296, 70),
+                Location = new Point(293, 48),
                 AutoSize = true,
+                Font = new Font("Segoe UI", 8.4f),
                 ForeColor = TextMuted
             };
-            _txtGDriveClientSecret = CreateTextBox(store.ClientSecret, new Point(296, 90), 260);
+            _txtGDriveClientSecret = CreateTextBox(store.ClientSecret, new Point(293, 65), 263);
             _txtGDriveClientSecret.UseSystemPasswordChar = true;
 
-            _btnGDriveConnect = CreatePrimaryButton("🔗  Connect Google Drive", new Point(22, 124), new Size(262, 36));
+            _btnGDriveConnect = CreatePrimaryButton("🔗  Connect Google Drive", new Point(22, 93), new Size(263, 28));
             _btnGDriveConnect.Click += async (s, e) =>
             {
                 string cid = _txtGDriveClientId.Text.Trim();
@@ -951,7 +958,7 @@ namespace OpenGFN.Desktop
                 }
             };
 
-            _btnGDriveDisconnect = CreateCardButton("🔌  Disconnect", new Point(296, 124), new Size(260, 36));
+            _btnGDriveDisconnect = CreateCardButton("🔌  Disconnect", new Point(293, 93), new Size(263, 28));
             _btnGDriveDisconnect.Click += async (s, e) =>
             {
                 DialogResult confirm = MessageBox.Show(
@@ -974,13 +981,11 @@ namespace OpenGFN.Desktop
                 }
             };
 
-            var lblSec2 = CreateSectionLabel("Auto-Backup && Versioning", new Point(20, 174));
-
             _chkGDriveAutoBackup = new CheckBox
             {
-                Text = "Enable Auto-Backup (every 5 min for changed saves + final sync on Shutdown)",
+                Text = "Auto-Backup every 5 min (changed saves only) + final sync on Shutdown",
                 Checked = Settings.Current.GoogleDriveAutoBackupEnabled,
-                Location = new Point(22, 204),
+                Location = new Point(22, 127),
                 AutoSize = true
             };
 
@@ -988,21 +993,21 @@ namespace OpenGFN.Desktop
             {
                 Text = "Auto-Restore missing or newer saves && configs from Drive on boot",
                 Checked = Settings.Current.GoogleDriveRestoreOnBoot,
-                Location = new Point(22, 232),
+                Location = new Point(22, 148),
                 AutoSize = true
             };
 
             var lblKeep = new Label
             {
-                Text = "Rolling snapshots per game (plus latest.zip):",
-                Location = new Point(22, 266),
+                Text = "Snapshots per folder:",
+                Location = new Point(22, 174),
                 AutoSize = true,
                 ForeColor = TextMuted
             };
             _cmbGDriveKeepCount = new ComboBox
             {
-                Location = new Point(282, 262),
-                Width = 68,
+                Location = new Point(156, 170),
+                Width = 54,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = InputBg,
                 ForeColor = Color.White
@@ -1011,7 +1016,41 @@ namespace OpenGFN.Desktop
             int keep = GoogleDriveBackupService.ClampSnapshotRetention(Settings.Current.GoogleDriveSnapshotsToKeep);
             _cmbGDriveKeepCount.SelectedItem = keep.ToString();
 
-            _btnGDriveBackupNow = CreateCardButton("⬆  Backup Now", new Point(22, 300), new Size(262, 40));
+            var lblBuiltInHint = new Label
+            {
+                Text = "(+ Profile, Registry && I:\\...\\Game Saves always included)",
+                Location = new Point(220, 174),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 8.2f),
+                ForeColor = TextMuted
+            };
+
+            var lblSecFolders = CreateSectionLabel("Included Save Folders (C:\\ && Custom Paths)", new Point(20, 200));
+
+            _lstGDriveFolders = new ListBox
+            {
+                Location = new Point(22, 222),
+                Size = new Size(534, 82),
+                BackColor = InputBg,
+                ForeColor = Color.WhiteSmoke,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 8.6f),
+                IntegralHeight = false
+            };
+
+            _btnGDriveAddBrowse = CreateCardButton("+ Browse...", new Point(22, 309), new Size(126, 28));
+            _btnGDriveAddBrowse.Click += (s, e) => BrowseAndAddBackupFolder();
+
+            _btnGDriveAddPath = CreateCardButton("+ Add Path", new Point(156, 309), new Size(126, 28));
+            _btnGDriveAddPath.Click += (s, e) => PromptAndAddBackupFolder();
+
+            _btnGDriveRemoveFolder = CreateCardButton("− Remove", new Point(290, 309), new Size(126, 28));
+            _btnGDriveRemoveFolder.Click += (s, e) => RemoveSelectedBackupFolder();
+
+            _btnGDriveResetFolders = CreateCardButton("↺ Defaults", new Point(424, 309), new Size(132, 28));
+            _btnGDriveResetFolders.Click += (s, e) => ResetDefaultBackupFolders();
+
+            _btnGDriveBackupNow = CreateCardButton("⬆  Backup Now", new Point(22, 343), new Size(263, 34));
             _btnGDriveBackupNow.Click += async (s, e) =>
             {
                 SaveCloudPreferencesOnly();
@@ -1034,9 +1073,10 @@ namespace OpenGFN.Desktop
                 }
             };
 
-            _btnGDriveRestore = CreateCardButton("⬇  Restore from Drive", new Point(296, 300), new Size(260, 40));
+            _btnGDriveRestore = CreateCardButton("⬇  Restore from Drive", new Point(293, 343), new Size(263, 34));
             _btnGDriveRestore.Click += async (s, e) =>
             {
+                SaveCloudPreferencesOnly();
                 DialogResult choice = MessageBox.Show(
                     "Click YES to restore only missing or newer files from Google Drive.\n" +
                     "Click NO to overwrite ALL local configs and saves with latest.zip from Drive.\n" +
@@ -1055,6 +1095,7 @@ namespace OpenGFN.Desktop
                     if (res.RestoredFiles > 0)
                     {
                         Settings.Load(_baseDirectory);
+                        RefreshGDriveFoldersList();
                         if (_txtGeminiApiKey != null)
                             _txtGeminiApiKey.Text = Settings.Current.GeminiApiKey ?? string.Empty;
                         GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey, _baseDirectory);
@@ -1081,10 +1122,10 @@ namespace OpenGFN.Desktop
 
             _lblGDriveActivity = new Label
             {
-                Text = "Backs up settings, custom-apps, StartupBatch, Registry *.reg, *.lnk.bak && Game Saves (skips PortableApps).",
-                Location = new Point(22, 350),
-                Size = new Size(540, 44),
-                Font = new Font("Segoe UI", 8.4f),
+                Text = "Skips PortableApps, Temp && Cache folders automatically. Add/remove any C:\\ or I:\\ folder above.",
+                Location = new Point(22, 382),
+                Size = new Size(534, 24),
+                Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
             };
 
@@ -1093,13 +1134,214 @@ namespace OpenGFN.Desktop
                 lblSec1, _lblGDriveStatus,
                 lblClientId, _txtGDriveClientId, lblClientSecret, _txtGDriveClientSecret,
                 _btnGDriveConnect, _btnGDriveDisconnect,
-                lblSec2, _chkGDriveAutoBackup, _chkGDriveRestoreOnBoot,
-                lblKeep, _cmbGDriveKeepCount,
+                _chkGDriveAutoBackup, _chkGDriveRestoreOnBoot,
+                lblKeep, _cmbGDriveKeepCount, lblBuiltInHint,
+                lblSecFolders, _lstGDriveFolders,
+                _btnGDriveAddBrowse, _btnGDriveAddPath, _btnGDriveRemoveFolder, _btnGDriveResetFolders,
                 _btnGDriveBackupNow, _btnGDriveRestore, _lblGDriveActivity
             });
 
+            RefreshGDriveFoldersList();
             RefreshGDriveUiState();
             return page;
+        }
+
+        private void RefreshGDriveFoldersList()
+        {
+            if (_lstGDriveFolders == null)
+                return;
+
+            _lstGDriveFolders.BeginUpdate();
+            _lstGDriveFolders.Items.Clear();
+            if (Settings.Current.GoogleDriveExtraFolders != null)
+            {
+                foreach (string folder in Settings.Current.GoogleDriveExtraFolders)
+                {
+                    if (!string.IsNullOrWhiteSpace(folder))
+                        _lstGDriveFolders.Items.Add(folder);
+                }
+            }
+            _lstGDriveFolders.EndUpdate();
+        }
+
+        private void TryAddBackupFolder(string rawPath)
+        {
+            if (!GoogleDriveBackupService.TryValidateCustomFolderPath(
+                rawPath, _baseDirectory, out string normalized, out string error))
+            {
+                MessageBox.Show(error, "GFN Unchained — Backup Folders", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (Settings.Current.GoogleDriveExtraFolders == null)
+                Settings.Current.GoogleDriveExtraFolders = new List<string>();
+
+            foreach (string existing in Settings.Current.GoogleDriveExtraFolders)
+            {
+                if (string.Equals(
+                    GoogleDriveBackupService.NormalizeConfiguredFolderPath(existing),
+                    normalized,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    _lblGDriveActivity.Text = $"Folder already in list: {normalized}";
+                    return;
+                }
+            }
+
+            Settings.Current.GoogleDriveExtraFolders.Add(normalized);
+            Settings.Save();
+            RefreshGDriveFoldersList();
+            _lstGDriveFolders.SelectedIndex = _lstGDriveFolders.Items.Count - 1;
+            _lblGDriveActivity.Text = $"Added backup folder: {normalized}";
+        }
+
+        private void BrowseAndAddBackupFolder()
+        {
+            try
+            {
+                using (var dlg = new FolderBrowserDialog
+                {
+                    Description = "Select a folder to include in Google Drive Auto-Backup",
+                    ShowNewFolderButton = false
+                })
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                    {
+                        TryAddBackupFolder(dlg.SelectedPath);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"Folder picker was unavailable ({ex.Message}).\nUse '+ Add Path' to enter or paste the folder path directly.",
+                    "GFN Unchained — Backup Folders",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+        }
+
+        private void PromptAndAddBackupFolder()
+        {
+            using (var dlg = new Form
+            {
+                Text = "Add Backup Folder",
+                Size = new Size(520, 218),
+                StartPosition = FormStartPosition.CenterParent,
+                BackColor = BgDark,
+                ForeColor = Color.WhiteSmoke,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false
+            })
+            {
+                var lblPrompt = new Label
+                {
+                    Text = "Folder path to back up (supports %USERPROFILE%, %APPDATA%, %LOCALAPPDATA%):",
+                    Location = new Point(16, 14),
+                    Size = new Size(476, 20),
+                    ForeColor = TextMuted
+                };
+
+                var txtPath = CreateTextBox(string.Empty, new Point(16, 38), 472);
+
+                var lblQuick = new Label
+                {
+                    Text = "Quick prefixes:",
+                    Location = new Point(16, 72),
+                    AutoSize = true,
+                    Font = new Font("Segoe UI", 8.4f),
+                    ForeColor = TextMuted
+                };
+
+                var quickPresets = new[]
+                {
+                    new { Label = "%APPDATA%", Path = @"%APPDATA%\" },
+                    new { Label = "%LOCALAPPDATA%", Path = @"%LOCALAPPDATA%\" },
+                    new { Label = "Documents", Path = @"%USERPROFILE%\Documents\" },
+                    new { Label = "Saved Games", Path = @"%USERPROFILE%\Saved Games\" }
+                };
+                int px = 16;
+                foreach (var preset in quickPresets)
+                {
+                    string targetPath = preset.Path;
+                    int w = preset.Label.Length > 12 ? 124 : (preset.Label.Length > 9 ? 110 : 104);
+                    var chip = CreateCardButton(preset.Label, new Point(px, 92), new Size(w, 26));
+                    chip.Font = new Font("Consolas", 8f);
+                    chip.Click += (s, e) =>
+                    {
+                        txtPath.Text = targetPath;
+                        txtPath.SelectionStart = txtPath.TextLength;
+                        txtPath.Focus();
+                    };
+                    dlg.Controls.Add(chip);
+                    px += w + 8;
+                }
+
+                var btnOk = CreatePrimaryButton("Add Folder", new Point(282, 134), new Size(106, 32));
+                var btnCancel = CreateCardButton("Cancel", new Point(396, 134), new Size(92, 32));
+                btnCancel.DialogResult = DialogResult.Cancel;
+
+                btnOk.Click += (s, e) =>
+                {
+                    if (!GoogleDriveBackupService.TryValidateCustomFolderPath(
+                        txtPath.Text, _baseDirectory, out _, out string error))
+                    {
+                        MessageBox.Show(error, "GFN Unchained — Backup Folders", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    dlg.DialogResult = DialogResult.OK;
+                    dlg.Close();
+                };
+
+                dlg.AcceptButton = btnOk;
+                dlg.CancelButton = btnCancel;
+                dlg.Controls.AddRange(new Control[] { lblPrompt, txtPath, lblQuick, btnOk, btnCancel });
+
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    TryAddBackupFolder(txtPath.Text);
+                }
+            }
+        }
+
+        private void RemoveSelectedBackupFolder()
+        {
+            if (_lstGDriveFolders.SelectedIndex < 0)
+            {
+                _lblGDriveActivity.Text = "Select a folder in the list first to remove it.";
+                return;
+            }
+
+            string selected = _lstGDriveFolders.SelectedItem?.ToString();
+            if (string.IsNullOrEmpty(selected))
+                return;
+
+            Settings.Current.GoogleDriveExtraFolders?.RemoveAll(
+                f => string.Equals(f, selected, StringComparison.OrdinalIgnoreCase));
+            Settings.Save();
+            RefreshGDriveFoldersList();
+            _lblGDriveActivity.Text = $"Removed backup folder: {selected}";
+        }
+
+        private void ResetDefaultBackupFolders()
+        {
+            DialogResult confirm = MessageBox.Show(
+                "Reset included save folders to the 4 defaults?\n\n" +
+                "• %USERPROFILE%\\Documents\n" +
+                "• %USERPROFILE%\\Saved Games\n" +
+                "• %USERPROFILE%\\AppData\\LocalLow\n" +
+                "• C:\\Program Files (x86)\\Steam\\userdata",
+                "GFN Unchained — Reset Defaults",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes)
+                return;
+
+            Settings.Current.GoogleDriveExtraFolders = Settings.CreateDefaultGoogleDriveExtraFolders();
+            Settings.Save();
+            RefreshGDriveFoldersList();
+            _lblGDriveActivity.Text = "Restored default C:\\ save backup folders.";
         }
 
         private void SetGDriveButtonsBusy(bool busy, string statusText)
@@ -1108,6 +1350,10 @@ namespace OpenGFN.Desktop
             _btnGDriveDisconnect.Enabled = !busy;
             _btnGDriveBackupNow.Enabled = !busy;
             _btnGDriveRestore.Enabled = !busy;
+            _btnGDriveAddBrowse.Enabled = !busy;
+            _btnGDriveAddPath.Enabled = !busy;
+            _btnGDriveRemoveFolder.Enabled = !busy;
+            _btnGDriveResetFolders.Enabled = !busy;
             if (!string.IsNullOrEmpty(statusText))
                 _lblGDriveActivity.Text = statusText;
         }
@@ -1135,6 +1381,10 @@ namespace OpenGFN.Desktop
             _btnGDriveDisconnect.Enabled = connected;
             _btnGDriveBackupNow.Enabled = connected;
             _btnGDriveRestore.Enabled = connected;
+            _btnGDriveAddBrowse.Enabled = true;
+            _btnGDriveAddPath.Enabled = true;
+            _btnGDriveRemoveFolder.Enabled = true;
+            _btnGDriveResetFolders.Enabled = true;
         }
 
         private void SaveCloudPreferencesOnly()

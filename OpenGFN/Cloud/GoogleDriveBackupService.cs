@@ -60,6 +60,14 @@ namespace OpenGFN.Cloud
         public string ArchiveRelativePath { get; set; }
     }
 
+    internal sealed class CustomFolderTarget
+    {
+        public string ConfiguredPath { get; set; }
+        public string ExpandedPath { get; set; }
+        public string DriveFolderName { get; set; }
+        public List<BackupFileSpec> Files { get; set; } = new List<BackupFileSpec>();
+    }
+
     /// <summary>
     /// Handles incremental zipping, change detection, rolling snapshot versioning (latest.zip + last 3-5
     /// timestamped backups), background 5-minute sync, shutdown flush, and boot/manual restore via Google Drive.
@@ -70,9 +78,38 @@ namespace OpenGFN.Cloud
         public const string RootDriveFolderName = "GFNUnchainedBackups";
         public const string ProfileFolderName = "Profile";
         public const string GameSavesFolderName = "GameSaves";
+        public const string CustomFoldersName = "CustomFolders";
         public const string LatestZipName = "latest.zip";
         public const string TimestampedPrefix = "backup-";
         public const string SyncStateFileName = "gdrive-sync-state.json";
+
+        private static readonly HashSet<string> ExcludedDirectoryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "DXCache",
+            "D3DSCache",
+            "GLCache",
+            "NV_Cache",
+            "ShaderCache",
+            "GrShaderCache",
+            "DawnCache",
+            "GPUCache",
+            "Code Cache",
+            "Cache",
+            "Cache_Data",
+            "htmlcache",
+            "Temp",
+            "CrashDumps",
+            "CryptnetUrlCache",
+            "PortableApps",
+            "SilentApps",
+            "Zxplorer"
+        };
+
+        private static readonly HashSet<string> ExcludedSensitiveFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            GoogleDriveAuth.AuthFileName,
+            "wincred-backup.json"
+        };
 
         private static readonly SemaphoreSlim SyncLock = new SemaphoreSlim(1, 1);
 
@@ -192,6 +229,235 @@ namespace OpenGFN.Cloud
             }
 
             return targets;
+        }
+
+        public static string NormalizeConfiguredFolderPath(string rawPath)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+                return string.Empty;
+
+            string trimmed = rawPath.Trim().Trim('"').Trim();
+            if (trimmed.Length == 0)
+                return string.Empty;
+
+            // Preserve drive root like "C:\" or "/" so validation catches it properly.
+            if (trimmed == "/" || trimmed == "\\")
+                return trimmed;
+            if (trimmed.Length == 3 && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/'))
+                return trimmed;
+
+            return trimmed.TrimEnd('\\', '/');
+        }
+
+        public static string ExpandFolderPath(string rawPath)
+        {
+            string normalized = NormalizeConfiguredFolderPath(rawPath);
+            if (string.IsNullOrEmpty(normalized))
+                return string.Empty;
+
+            string expanded = Environment.ExpandEnvironmentVariables(normalized);
+            if (expanded.Length == 3 && expanded[1] == ':' && (expanded[2] == '\\' || expanded[2] == '/'))
+                return expanded;
+
+            return expanded.TrimEnd('\\', '/');
+        }
+
+        public static bool TryValidateCustomFolderPath(
+            string rawPath,
+            string baseDirectory,
+            out string normalizedPath,
+            out string error)
+        {
+            normalizedPath = NormalizeConfiguredFolderPath(rawPath);
+            error = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(normalizedPath))
+            {
+                error = "Please enter or select a folder path.";
+                return false;
+            }
+
+            string expanded = ExpandFolderPath(normalizedPath);
+            if (string.IsNullOrWhiteSpace(expanded))
+            {
+                error = "Folder path is empty after expanding environment variables.";
+                return false;
+            }
+
+            if (expanded == "/" ||
+                expanded == "\\" ||
+                (expanded.Length >= 2 && expanded.Length <= 3 && expanded[1] == ':' &&
+                 (expanded.Length == 2 || expanded[2] == '\\' || expanded[2] == '/')))
+            {
+                error = "Cannot back up an entire drive root. Choose a specific save subfolder.";
+                return false;
+            }
+
+            string canonical = expanded.Replace('/', '\\').TrimEnd('\\');
+            string[] blockedSystemRoots =
+            {
+                @"C:\Windows",
+                @"C:\Program Files",
+                @"C:\Program Files (x86)",
+                @"C:\ProgramData",
+                @"C:\Users"
+            };
+            foreach (string blocked in blockedSystemRoots)
+            {
+                if (canonical.Equals(blocked, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = $"Cannot back up '{blocked}' directly. Pick a specific subfolder inside it.";
+                    return false;
+                }
+            }
+
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(userProfile))
+            {
+                string userProfileCanonical = userProfile.Replace('/', '\\').TrimEnd('\\');
+                if (canonical.Equals(userProfileCanonical, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "Cannot back up the entire user profile root. Pick specific subfolders (e.g. Documents or Saved Games).";
+                    return false;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(baseDirectory))
+            {
+                string baseCanonical = baseDirectory.Replace('/', '\\').TrimEnd('\\');
+                if (canonical.Equals(baseCanonical, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "GFN Unchained workspace configs and Game Saves are already backed up automatically.";
+                    return false;
+                }
+
+                string[] blockedWorkspaceSubs = { "PortableApps", "SilentApps", "Zxplorer", "Logs", "Game Saves" };
+                foreach (string sub in blockedWorkspaceSubs)
+                {
+                    string blockedSub = baseCanonical + "\\" + sub;
+                    if (canonical.Equals(blockedSub, StringComparison.OrdinalIgnoreCase) ||
+                        canonical.StartsWith(blockedSub + "\\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = sub.Equals("Game Saves", StringComparison.OrdinalIgnoreCase)
+                            ? "Game Saves\\ is already backed up automatically."
+                            : $"{sub}\\ is excluded from cloud backups to keep sync fast and small.";
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        public static string GetCustomFolderDriveName(string configuredPath)
+        {
+            string normalized = NormalizeConfiguredFolderPath(configuredPath);
+            string hashInput = normalized.Replace('/', '\\').ToLowerInvariant();
+
+            string hash6;
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(hashInput));
+                var hex = new StringBuilder(6);
+                for (int i = 0; i < 3; i++)
+                    hex.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                hash6 = hex.ToString();
+            }
+
+            string[] rawParts = normalized.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+            var cleanParts = new List<string>();
+            foreach (string part in rawParts)
+            {
+                string p = part.Trim('%');
+                if (string.IsNullOrWhiteSpace(p))
+                    continue;
+                if (p.Length == 2 && p[1] == ':')
+                    continue;
+                if (p.Equals("USERPROFILE", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                cleanParts.Add(SanitizeDriveSegment(p));
+            }
+
+            string label;
+            if (cleanParts.Count >= 2)
+                label = cleanParts[cleanParts.Count - 2] + "_" + cleanParts[cleanParts.Count - 1];
+            else if (cleanParts.Count == 1)
+                label = cleanParts[0];
+            else
+                label = "Folder";
+
+            if (label.Length > 48)
+                label = label.Substring(label.Length - 48).TrimStart('_', ' ', '.');
+            if (string.IsNullOrWhiteSpace(label))
+                label = "Folder";
+
+            return $"{label}_{hash6}";
+        }
+
+        private static string SanitizeDriveSegment(string segment)
+        {
+            var sb = new StringBuilder(segment.Length);
+            foreach (char c in segment)
+            {
+                if (char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_' || c == '.')
+                    sb.Append(c);
+                else
+                    sb.Append('_');
+            }
+            return sb.ToString().Trim();
+        }
+
+        /// <summary>
+        /// Enumerates user-configured extra folders (such as C:\ save directories) that exist on disk.
+        /// </summary>
+        public static List<CustomFolderTarget> CollectCustomFolderTargets(
+            string baseDirectory,
+            IEnumerable<string> configuredFolders)
+        {
+            var results = new List<CustomFolderTarget>();
+            if (configuredFolders == null)
+                return results;
+
+            var seenExpanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenDriveNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (string rawPath in configuredFolders)
+            {
+                if (!TryValidateCustomFolderPath(rawPath, baseDirectory, out string normalized, out _))
+                    continue;
+
+                string expanded = ExpandFolderPath(normalized);
+                if (string.IsNullOrWhiteSpace(expanded) || !Directory.Exists(expanded))
+                    continue;
+
+                if (!seenExpanded.Add(expanded))
+                    continue;
+
+                string driveName = GetCustomFolderDriveName(normalized);
+                if (!seenDriveNames.Add(driveName))
+                    continue;
+
+                try
+                {
+                    List<BackupFileSpec> files = CollectDirectoryTree(expanded);
+                    if (files.Count > 0)
+                    {
+                        results.Add(new CustomFolderTarget
+                        {
+                            ConfiguredPath = normalized,
+                            ExpandedPath = expanded,
+                            DriveFolderName = driveName,
+                            Files = files
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"Custom backup folder scan warning ({normalized}): {ex.Message}");
+                }
+            }
+
+            return results;
         }
 
         public static string ComputeFilesFingerprint(IEnumerable<BackupFileSpec> files)
@@ -355,7 +621,8 @@ namespace OpenGFN.Cloud
 
         /// <summary>
         /// Uploads rolling snapshots (latest.zip + timestamped backup-yyyyMMdd-HHmmss.zip) for the
-        /// core profile and each Game Saves\ subfolder. When force is false, only changed targets upload.
+        /// core profile, each Game Saves\ subfolder, and user-configured extra folders (e.g. C:\ saves).
+        /// When force is false, only changed targets upload.
         /// </summary>
         public static async Task<BackupRunResult> BackupAsync(
             string baseDirectory,
@@ -364,7 +631,8 @@ namespace OpenGFN.Cloud
             int? snapshotsToKeepOverride = null,
             GoogleDriveClient driveClient = null,
             string tokenEndpoint = GoogleDriveAuth.DefaultTokenEndpoint,
-            HttpClient authHttpClient = null)
+            HttpClient authHttpClient = null,
+            IEnumerable<string> extraFoldersOverride = null)
         {
             var result = new BackupRunResult();
             if (!GoogleDriveAuth.IsConnected(baseDirectory))
@@ -378,6 +646,7 @@ namespace OpenGFN.Cloud
 
                 GoogleDriveClient client = driveClient ?? new GoogleDriveClient();
                 int keepCount = ClampSnapshotRetention(snapshotsToKeepOverride ?? Settings.Current.GoogleDriveSnapshotsToKeep);
+                IEnumerable<string> extraFolders = extraFoldersOverride ?? Settings.Current.GoogleDriveExtraFolders;
 
                 DriveSyncStateStore state = LoadSyncState(baseDirectory);
                 var stateMap = state.Entries
@@ -409,6 +678,21 @@ namespace OpenGFN.Cloud
                         stateMap, force, keepCount, result, cancellationToken);
                 }
 
+                // 3. User-configured extra folders (C:\ save folders & custom paths)
+                List<CustomFolderTarget> customTargets = CollectCustomFolderTargets(baseDirectory, extraFolders);
+                if (customTargets.Count > 0)
+                {
+                    string customRootId = await client.EnsureFolderAsync(accessToken, CustomFoldersName, rootFolderId, cancellationToken);
+                    foreach (CustomFolderTarget target in customTargets)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        string customFolderId = await client.EnsureFolderAsync(accessToken, target.DriveFolderName, customRootId, cancellationToken);
+                        await BackupTargetAsync(
+                            client, accessToken, customFolderId, $"CustomFolders/{target.DriveFolderName}", target.Files,
+                            stateMap, force, keepCount, result, cancellationToken);
+                    }
+                }
+
                 state.Entries = stateMap.Values.OrderBy(e => e.Target, StringComparer.OrdinalIgnoreCase).ToList();
                 if (result.UploadedTargets > 0)
                     state.LastBackupUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
@@ -434,8 +718,8 @@ namespace OpenGFN.Cloud
         }
 
         /// <summary>
-        /// Downloads latest.zip snapshots from Google Drive for Profile and every GameSaves\<Game> folder.
-        /// When onlyIfMissingOrOlder is true (boot restore), preserves newer local files.
+        /// Downloads latest.zip snapshots from Google Drive for Profile, GameSaves\<Game>, and
+        /// configured CustomFolders. When onlyIfMissingOrOlder is true (boot restore), preserves newer local files.
         /// </summary>
         public static async Task<RestoreRunResult> RestoreAsync(
             string baseDirectory,
@@ -443,7 +727,8 @@ namespace OpenGFN.Cloud
             CancellationToken cancellationToken,
             GoogleDriveClient driveClient = null,
             string tokenEndpoint = GoogleDriveAuth.DefaultTokenEndpoint,
-            HttpClient authHttpClient = null)
+            HttpClient authHttpClient = null,
+            IEnumerable<string> extraFoldersOverride = null)
         {
             var result = new RestoreRunResult();
             if (!GoogleDriveAuth.IsConnected(baseDirectory))
@@ -469,7 +754,11 @@ namespace OpenGFN.Cloud
                     result.RestoredFiles += restored;
                     result.SkippedFiles += skipped;
                     if (restored > 0)
+                    {
                         result.RestoredTargets++;
+                        if (extraFoldersOverride == null)
+                            Settings.Load(baseDirectory);
+                    }
                 }
 
                 // 2. Restore each GameSaves\<GameName>\latest.zip -> Game Saves\<GameName>
@@ -503,8 +792,59 @@ namespace OpenGFN.Cloud
                         result.RestoredTargets++;
                 }
 
+                // 3. Restore configured CustomFolders\<DriveFolderName>\latest.zip -> original local path
+                IEnumerable<string> extraFolders = extraFoldersOverride ?? Settings.Current.GoogleDriveExtraFolders;
+                var customFolderMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (extraFolders != null)
+                {
+                    foreach (string rawPath in extraFolders)
+                    {
+                        if (!TryValidateCustomFolderPath(rawPath, baseDirectory, out string normalized, out _))
+                            continue;
+                        string expanded = ExpandFolderPath(normalized);
+                        if (string.IsNullOrWhiteSpace(expanded))
+                            continue;
+                        string driveName = GetCustomFolderDriveName(normalized);
+                        if (!customFolderMap.ContainsKey(driveName))
+                            customFolderMap[driveName] = expanded;
+                    }
+                }
+
+                if (customFolderMap.Count > 0)
+                {
+                    List<DriveFileItem> rootChildren = await client.ListFilesInFolderAsync(accessToken, rootFolderId, foldersOnly: true, cancellationToken);
+                    DriveFileItem customRoot = rootChildren.FirstOrDefault(
+                        f => string.Equals(f.Name, CustomFoldersName, StringComparison.OrdinalIgnoreCase));
+
+                    if (customRoot != null)
+                    {
+                        List<DriveFileItem> remoteCustomFolders = await client.ListFilesInFolderAsync(accessToken, customRoot.Id, foldersOnly: true, cancellationToken);
+                        foreach (DriveFileItem remoteFolder in remoteCustomFolders)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (string.IsNullOrWhiteSpace(remoteFolder.Name) ||
+                                !customFolderMap.TryGetValue(remoteFolder.Name, out string localDestDir))
+                            {
+                                continue;
+                            }
+
+                            List<DriveFileItem> remoteFiles = await client.ListFilesInFolderAsync(accessToken, remoteFolder.Id, foldersOnly: false, cancellationToken);
+                            DriveFileItem latestZip = FindLatestSnapshotFile(remoteFiles);
+                            if (latestZip == null)
+                                continue;
+
+                            byte[] zipBytes = await client.DownloadFileAsync(accessToken, latestZip.Id, cancellationToken);
+                            (int restored, int skipped) = ExtractZipSafely(zipBytes, localDestDir, onlyIfMissingOrOlder);
+                            result.RestoredFiles += restored;
+                            result.SkippedFiles += skipped;
+                            if (restored > 0)
+                                result.RestoredTargets++;
+                        }
+                    }
+                }
+
                 // Refresh local sync fingerprints after restore so we don't immediately re-upload restored files.
-                RefreshSyncStateFromDisk(baseDirectory);
+                RefreshSyncStateFromDisk(baseDirectory, extraFolders);
 
                 if (result.RestoredFiles > 0)
                 {
@@ -665,7 +1005,7 @@ namespace OpenGFN.Cloud
                 .FirstOrDefault();
         }
 
-        private static void RefreshSyncStateFromDisk(string baseDirectory)
+        private static void RefreshSyncStateFromDisk(string baseDirectory, IEnumerable<string> extraFolders = null)
         {
             try
             {
@@ -690,6 +1030,17 @@ namespace OpenGFN.Cloud
                     {
                         Target = key,
                         Fingerprint = ComputeFilesFingerprint(kv.Value),
+                        LastUploadedUtc = state.LastBackupUtc
+                    };
+                }
+
+                foreach (CustomFolderTarget custom in CollectCustomFolderTargets(baseDirectory, extraFolders ?? Settings.Current.GoogleDriveExtraFolders))
+                {
+                    string key = $"CustomFolders/{custom.DriveFolderName}";
+                    map[key] = new DriveSyncStateEntry
+                    {
+                        Target = key,
+                        Fingerprint = ComputeFilesFingerprint(custom.Files),
                         LastUploadedUtc = state.LastBackupUtc
                     };
                 }
@@ -742,6 +1093,10 @@ namespace OpenGFN.Cloud
                 {
                     foreach (string file in Directory.GetFiles(current))
                     {
+                        string fileName = Path.GetFileName(file);
+                        if (ExcludedSensitiveFileNames.Contains(fileName))
+                            continue;
+
                         string rel = file.Substring(normalizedRoot.Length)
                             .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                         files.Add(new BackupFileSpec
@@ -756,7 +1111,7 @@ namespace OpenGFN.Cloud
                         try
                         {
                             string subName = Path.GetFileName(sub);
-                            if (string.Equals(subName, "DXCache", StringComparison.OrdinalIgnoreCase))
+                            if (ExcludedDirectoryNames.Contains(subName))
                                 continue;
                             FileAttributes attrs = File.GetAttributes(sub);
                             if ((attrs & FileAttributes.ReparsePoint) != 0)
@@ -786,7 +1141,8 @@ namespace OpenGFN.Cloud
             if (string.IsNullOrWhiteSpace(normalizedRelativePath))
                 return true;
 
-            if (normalizedRelativePath.Equals(GoogleDriveAuth.AuthFileName, StringComparison.OrdinalIgnoreCase))
+            string fileName = Path.GetFileName(normalizedRelativePath);
+            if (ExcludedSensitiveFileNames.Contains(fileName))
                 return true;
 
             if (normalizedRelativePath.StartsWith("PortableApps" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))

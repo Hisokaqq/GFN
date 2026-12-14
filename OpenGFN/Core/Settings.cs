@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -12,8 +13,16 @@ namespace OpenGFN.Core
         public static Settings Current { get; private set; } = new Settings();
         public static string SettingsPath { get; private set; }
 
+        public static List<string> CreateDefaultGoogleDriveExtraFolders() => new List<string>
+        {
+            @"%USERPROFILE%\Documents",
+            @"%USERPROFILE%\Saved Games",
+            @"%USERPROFILE%\AppData\LocalLow",
+            @"C:\Program Files (x86)\Steam\userdata"
+        };
+
         [DataMember(Name = "settingsSchemaVersion")]
-        public int SettingsSchemaVersion { get; set; } = 3;
+        public int SettingsSchemaVersion { get; set; } = 4;
 
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
@@ -86,6 +95,9 @@ namespace OpenGFN.Core
         [DataMember(Name = "googleDriveSnapshotsToKeep")]
         public int GoogleDriveSnapshotsToKeep { get; set; } = 5;
 
+        [DataMember(Name = "googleDriveExtraFolders")]
+        public List<string> GoogleDriveExtraFolders { get; set; } = CreateDefaultGoogleDriveExtraFolders();
+
         [DataMember(Name = "geminiApiKey")]
         public string GeminiApiKey { get; set; } = string.Empty;
 
@@ -103,6 +115,7 @@ namespace OpenGFN.Core
             GoogleDriveRestoreOnBoot = false;
             GoogleDriveBackupIntervalMinutes = 5;
             GoogleDriveSnapshotsToKeep = 5;
+            GoogleDriveExtraFolders = null;
             AppsManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/apps.json";
             SilentAppsManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/silent-apps.json";
             DesktopManifestUrl = "https://raw.githubusercontent.com/Hisokaqq/GFN/main/manifests/desktop.json";
@@ -167,6 +180,39 @@ namespace OpenGFN.Core
                     loaded.GoogleDriveSnapshotsToKeep = 5;
                 loaded.SettingsSchemaVersion = 3;
                 changed = true;
+            }
+
+            if (loaded.SettingsSchemaVersion < 4)
+            {
+                if (loaded.GoogleDriveExtraFolders == null)
+                    loaded.GoogleDriveExtraFolders = CreateDefaultGoogleDriveExtraFolders();
+                loaded.SettingsSchemaVersion = 4;
+                changed = true;
+            }
+
+            if (loaded.GoogleDriveExtraFolders == null)
+            {
+                loaded.GoogleDriveExtraFolders = new List<string>();
+                changed = true;
+            }
+            else
+            {
+                var cleaned = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string raw in loaded.GoogleDriveExtraFolders)
+                {
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        changed = true;
+                        continue;
+                    }
+                    string trimmed = raw.Trim();
+                    if (seen.Add(trimmed))
+                        cleaned.Add(trimmed);
+                    else
+                        changed = true;
+                }
+                loaded.GoogleDriveExtraFolders = cleaned;
             }
 
             if (IsPlaceholder(loaded.AppsManifestUrl) && !IsPlaceholder(defaults.AppsManifestUrl))
