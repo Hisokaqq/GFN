@@ -203,6 +203,9 @@ namespace OpenGFN
                 Task googleDriveBackupTask = Task.Run(() =>
                     GoogleDriveBackupService.RunAutoBackupLoopAsync(baseDir, cts.Token));
 
+                Task geminiCredSyncTask = Task.Run(() =>
+                    GeminiPersistenceManager.RunCredentialSyncLoopAsync(baseDir, cts.Token));
+
                 Task customExplorerTask = Task.Run(() =>
                     DesktopManager.RunCustomExplorerCloserAsync(cts.Token));
 
@@ -217,11 +220,12 @@ namespace OpenGFN
 
                 _ = Task.Run(() => NvidiaManager.ApplyMaxPerformanceProfile());
 
-                // 3. Configure Game Save & Antigravity/Gemini directory junctions + GEMINI_API_KEY on I:\
+                // 3. Configure Game Save & Antigravity/Gemini directory junctions + saved login credentials + GEMINI_API_KEY
                 BootProfiler.TimeStage("Antigravity / Gemini Persistence", () =>
                 {
                     GeminiPersistenceManager.SetupGeminiJunction(baseDir);
-                    GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey);
+                    GeminiPersistenceManager.RestorePersistedCredentials(baseDir);
+                    GeminiPersistenceManager.ApplyGeminiApiKey(Settings.Current.GeminiApiKey, baseDir);
                 });
 
                 Task gameSavesTask = BootProfiler.TimeStageAsync("Game Saves Junctions", () =>
@@ -253,10 +257,11 @@ namespace OpenGFN
                 await Task.WhenAll(gameSavesTask, desktopShellTask, desktopAppsTask, silentAppsTask);
 
                 // 5b. Wait briefly for initial registry restore and Explorer taskbar so Open-Shell
-                // applies our GFN Unchained Start Menu (with working Shutdown Session) cleanly.
-                await BootProfiler.TimeStageAsync("Open-Shell Start Menu Setup", async () =>
+                // and Waterfox default browser / file associations apply cleanly without getting overwritten.
+                await BootProfiler.TimeStageAsync("Open-Shell & Default Browser Setup", async () =>
                 {
                     await Task.WhenAny(initialRegistryRestored.Task, Task.Delay(5000, cts.Token));
+                    SilentAppInstaller.ApplyUserFileAssociations(baseDir, Path.Combine(baseDir, "SilentApps"));
                     DateTime shellDeadline = DateTime.UtcNow.AddSeconds(5);
                     while (DateTime.UtcNow < shellDeadline && !DesktopManager.IsDesktopAvailable() && !cts.Token.IsCancellationRequested)
                     {
@@ -312,7 +317,7 @@ namespace OpenGFN
 
                 exitEvent.Wait();
                 await Task.WhenAny(
-                    Task.WhenAll(registryTask, googleDriveBackupTask, customExplorerTask, eacGuardTask, brickGuardTask, dotNetTask),
+                    Task.WhenAll(registryTask, googleDriveBackupTask, geminiCredSyncTask, customExplorerTask, eacGuardTask, brickGuardTask, dotNetTask),
                     Task.Delay(2000));
             }
         }

@@ -863,15 +863,86 @@ namespace OpenGFN.Tests
                 Settings.Load(baseDir);
                 Assert.Equal("AIzaTestKey12345", Settings.Current.GeminiApiKey);
 
-                GeminiPersistenceManager.ApplyGeminiApiKey("  AIzaTestKey12345  ");
+                GeminiPersistenceManager.ApplyGeminiApiKey("  AIzaTestKey12345  ", baseDir);
                 Assert.Equal("AIzaTestKey12345", Environment.GetEnvironmentVariable(GeminiPersistenceManager.GeminiApiKeyEnvVar));
+                string cliSettingsPath = Path.Combine(baseDir, "Gemini", "antigravity-cli", "settings.json");
+                Assert.True(File.Exists(cliSettingsPath));
+                Assert.Contains("\"modelProvider\": \"gemini\"", File.ReadAllText(cliSettingsPath));
 
-                GeminiPersistenceManager.ApplyGeminiApiKey(string.Empty);
+                GeminiPersistenceManager.ApplyGeminiApiKey(string.Empty, baseDir);
                 Assert.Null(Environment.GetEnvironmentVariable(GeminiPersistenceManager.GeminiApiKeyEnvVar));
             }
             finally
             {
                 Environment.SetEnvironmentVariable(GeminiPersistenceManager.GeminiApiKeyEnvVar, prevKey);
+            }
+        }
+
+        [Fact]
+        public void GeminiPersistence_WindowsCredentialStore_FiltersMergesPersistsAndMatchesX64Layout()
+        {
+            // Verify Win32 x64 CREDENTIALW struct layout matches 80 bytes
+            if (IntPtr.Size == 8)
+                Assert.Equal(80, Marshal.SizeOf(typeof(GeminiPersistenceManager.NATIVE_CREDENTIAL)));
+
+            // Filtering: persist Antigravity/Gemini/Google generic credentials, skip Windows system entries
+            Assert.True(GeminiPersistenceManager.ShouldPersistCredential(GeminiPersistenceManager.CRED_TYPE_GENERIC, "gemini", "antigravity"));
+            Assert.True(GeminiPersistenceManager.ShouldPersistCredential(GeminiPersistenceManager.CRED_TYPE_GENERIC, "antigravity-cli", "user@example.com"));
+            Assert.False(GeminiPersistenceManager.ShouldPersistCredential(2, "gemini", "antigravity")); // non-generic type
+            Assert.False(GeminiPersistenceManager.ShouldPersistCredential(GeminiPersistenceManager.CRED_TYPE_GENERIC, "WindowsLive:target=virtualapp/didlogical", "kiosk"));
+            Assert.False(GeminiPersistenceManager.ShouldPersistCredential(GeminiPersistenceManager.CRED_TYPE_GENERIC, "MicrosoftAccount:user=test", "kiosk"));
+            Assert.False(GeminiPersistenceManager.ShouldPersistCredential(GeminiPersistenceManager.CRED_TYPE_GENERIC, "Virtualapp/didlogical", "kiosk"));
+
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_WinCred");
+            string token1 = Convert.ToBase64String(Encoding.UTF8.GetBytes("oauth-refresh-token-v1"));
+            string token2 = Convert.ToBase64String(Encoding.UTF8.GetBytes("oauth-refresh-token-v2"));
+            string otherToken = Convert.ToBase64String(Encoding.UTF8.GetBytes("other-service-token"));
+
+            var initial = new List<PersistedWindowsCredential>
+            {
+                new PersistedWindowsCredential { TargetName = "gemini", UserName = "antigravity", CredentialBlobBase64 = token1, Persist = 2 },
+                new PersistedWindowsCredential { TargetName = "other-cli", UserName = "dev", CredentialBlobBase64 = otherToken, Persist = 2 }
+            };
+            var incoming = new List<PersistedWindowsCredential>
+            {
+                new PersistedWindowsCredential { TargetName = "GEMINI", UserName = "antigravity", CredentialBlobBase64 = token2, Persist = 2 }
+            };
+
+            List<PersistedWindowsCredential> merged = GeminiPersistenceManager.MergeCredentials(initial, incoming);
+            Assert.Equal(2, merged.Count);
+            Assert.Equal(token2, merged.Single(c => c.TargetName.Equals("gemini", StringComparison.OrdinalIgnoreCase)).CredentialBlobBase64);
+            Assert.Equal(otherToken, merged.Single(c => c.TargetName == "other-cli").CredentialBlobBase64);
+
+            GeminiPersistenceManager.SaveCredentialStore(baseDir, new PersistedCredentialStore { Credentials = merged });
+            Assert.Equal(2, GeminiPersistenceManager.GetSavedCredentialCount(baseDir));
+
+            PersistedCredentialStore reloaded = GeminiPersistenceManager.LoadCredentialStore(baseDir);
+            Assert.Equal(2, reloaded.Credentials.Count);
+            Assert.Equal(
+                GeminiPersistenceManager.ComputeCredentialFingerprint(merged),
+                GeminiPersistenceManager.ComputeCredentialFingerprint(reloaded.Credentials));
+        }
+
+        [Fact]
+        public void SilentAppInstaller_FindsNestedWaterfoxAndSetsBrowserEnv()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_Browser");
+            string nestedWaterfox = Path.Combine(baseDir, "PortableApps", "Waterfox", "App", "waterfox.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(nestedWaterfox));
+            File.WriteAllText(nestedWaterfox, "fake-waterfox");
+
+            string found = SilentAppInstaller.FindPortableBinary(Path.Combine(baseDir, "PortableApps", "Waterfox"), "waterfox.exe");
+            Assert.Equal(nestedWaterfox, found);
+
+            string prevBrowser = Environment.GetEnvironmentVariable("BROWSER");
+            try
+            {
+                Assert.True(SilentAppInstaller.SetWaterfoxAsDefaultBrowser(baseDir));
+                Assert.Equal(nestedWaterfox, Environment.GetEnvironmentVariable("BROWSER"));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("BROWSER", prevBrowser);
             }
         }
 

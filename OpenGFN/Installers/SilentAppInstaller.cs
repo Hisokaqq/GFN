@@ -19,6 +19,8 @@ namespace OpenGFN.Installers
     {
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
 
+        public const string WaterfoxProgId = "GFNUnchained.Waterfox";
+
         public static async Task InstallAndConfigureAsync(string baseDirectory, string manifestUrl)
         {
             string silentDir = Path.Combine(baseDirectory, "SilentApps");
@@ -31,7 +33,6 @@ namespace OpenGFN.Installers
 
             await Task.WhenAll(apps.Select(app => InstallSingleSilentAsync(app, silentDir)));
 
-            ApplyUserFileAssociations(baseDirectory, silentDir);
             Logger.Success("Silent background tools configured.");
         }
 
@@ -495,28 +496,61 @@ namespace OpenGFN.Installers
             }
         }
 
-        private static void ApplyUserFileAssociations(string baseDirectory, string silentDir)
+        public static string FindPortableBinary(string rootDir, string exeName)
         {
-            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                return;
+            if (string.IsNullOrWhiteSpace(rootDir) || !Directory.Exists(rootDir))
+                return null;
 
-            string portableDir = Path.Combine(baseDirectory, "PortableApps");
-            string nppExe = Path.Combine(portableDir, "Notepad++", "notepad++.exe");
-            string peazipExe = Path.Combine(portableDir, "PeaZip File Explorer Archiver", "PeaZip File Explorer Archiver.exe");
+            string direct = Path.Combine(rootDir, exeName);
+            if (File.Exists(direct))
+                return direct;
 
             try
             {
-                if (File.Exists(nppExe))
+                foreach (string file in Directory.GetFiles(rootDir, exeName, SearchOption.AllDirectories))
+                    return file;
+            }
+            catch { }
+
+            return null;
+        }
+
+        public static void ApplyUserFileAssociations(string baseDirectory, string silentDir)
+        {
+            if (string.IsNullOrWhiteSpace(baseDirectory))
+                return;
+
+            string portableDir = Path.Combine(baseDirectory, "PortableApps");
+            string waterfoxExe = FindPortableBinary(Path.Combine(portableDir, "Waterfox"), "waterfox.exe");
+            string nppExe = FindPortableBinary(Path.Combine(portableDir, "Notepad++"), "notepad++.exe");
+            string peazipExe = FindPortableBinary(Path.Combine(portableDir, "PeaZip File Explorer Archiver"), "PeaZip File Explorer Archiver.exe");
+
+            if (!string.IsNullOrEmpty(waterfoxExe))
+                SetBrowserEnvironmentVariable(waterfoxExe);
+
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return;
+
+            try
+            {
+                if (!string.IsNullOrEmpty(waterfoxExe))
+                {
+                    SetWaterfoxAsDefaultBrowser(waterfoxExe, silentDir);
+                }
+
+                if (!string.IsNullOrEmpty(nppExe))
                 {
                     RegisterProgId("OpenGFN.NotepadPP", "Notepad++ Document", nppExe);
                     AssociateExtensions("OpenGFN.NotepadPP", silentDir, ".txt", ".log", ".ini", ".cfg", ".json", ".xml", ".vdf");
                 }
 
-                if (File.Exists(peazipExe))
+                if (!string.IsNullOrEmpty(peazipExe))
                 {
                     RegisterProgId("OpenGFN.PeaZip", "Archive File", peazipExe);
                     AssociateExtensions("OpenGFN.PeaZip", silentDir, ".zip", ".7z", ".rar", ".tar", ".gz");
                 }
+
+                NativeMethods.RefreshShellIcons();
             }
             catch (Exception ex)
             {
@@ -524,11 +558,125 @@ namespace OpenGFN.Installers
             }
         }
 
-        private static void RegisterProgId(string progId, string friendlyName, string exePath)
+        public static bool SetWaterfoxAsDefaultBrowser(string baseDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(baseDirectory))
+                return false;
+
+            string waterfoxExe = FindPortableBinary(Path.Combine(baseDirectory, "PortableApps", "Waterfox"), "waterfox.exe");
+            if (string.IsNullOrEmpty(waterfoxExe))
+                return false;
+
+            SetBrowserEnvironmentVariable(waterfoxExe);
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return true;
+
+            SetWaterfoxAsDefaultBrowser(waterfoxExe, Path.Combine(baseDirectory, "SilentApps"));
+            NativeMethods.RefreshShellIcons();
+            return true;
+        }
+
+        private static void SetWaterfoxAsDefaultBrowser(string waterfoxExe, string silentDir)
+        {
+            string openCmd = $"\"{waterfoxExe}\" \"%1\"";
+
+            // 1. Register URL-capable ProgID under HKCU\Software\Classes
+            RegisterProgId(WaterfoxProgId, "Waterfox Web Browser", waterfoxExe, isUrlProtocol: true);
+
+            // 2. Register per-user StartMenuInternet + RegisteredApplications so Windows Shell recognizes Waterfox
+            using (RegistryKey clientKey = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox"))
+            {
+                clientKey?.SetValue(string.Empty, "Waterfox");
+            }
+            using (RegistryKey clientIcon = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox\DefaultIcon"))
+            {
+                clientIcon?.SetValue(string.Empty, $"\"{waterfoxExe}\",0");
+            }
+            using (RegistryKey clientCmd = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox\shell\open\command"))
+            {
+                clientCmd?.SetValue(string.Empty, $"\"{waterfoxExe}\"");
+            }
+            using (RegistryKey capKey = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox\Capabilities"))
+            {
+                capKey?.SetValue("ApplicationName", "Waterfox");
+                capKey?.SetValue("ApplicationDescription", "Waterfox Web Browser");
+                capKey?.SetValue("ApplicationIcon", $"\"{waterfoxExe}\",0");
+            }
+            using (RegistryKey urlAssoc = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox\Capabilities\URLAssociations"))
+            {
+                urlAssoc?.SetValue("http", WaterfoxProgId);
+                urlAssoc?.SetValue("https", WaterfoxProgId);
+            }
+            using (RegistryKey fileAssoc = Registry.CurrentUser.CreateSubKey(@"Software\Clients\StartMenuInternet\Waterfox\Capabilities\FileAssociations"))
+            {
+                fileAssoc?.SetValue(".htm", WaterfoxProgId);
+                fileAssoc?.SetValue(".html", WaterfoxProgId);
+            }
+            using (RegistryKey regApps = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications"))
+            {
+                regApps?.SetValue("Waterfox", @"Software\Clients\StartMenuInternet\Waterfox\Capabilities");
+            }
+
+            // 3. Direct HKCU\Software\Classes\http & https fallbacks for tools that bypass UserChoice
+            foreach (string proto in new[] { "http", "https" })
+            {
+                using (RegistryKey protoKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{proto}"))
+                {
+                    protoKey?.SetValue("URL Protocol", string.Empty);
+                }
+                using (RegistryKey protoIcon = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{proto}\DefaultIcon"))
+                {
+                    protoIcon?.SetValue(string.Empty, $"\"{waterfoxExe}\",0");
+                }
+                using (RegistryKey protoCmd = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{proto}\shell\open\command"))
+                {
+                    protoCmd?.SetValue(string.Empty, openCmd);
+                }
+            }
+
+            // 4. Write valid Windows UserChoice hashes for http, https, .htm, .html via SetUserFTA.exe
+            AssociateProtocols(WaterfoxProgId, silentDir, "http", "https");
+            AssociateExtensions(WaterfoxProgId, silentDir, ".htm", ".html");
+
+            Logger.Success($"Configured Waterfox as default browser ({waterfoxExe}).");
+        }
+
+        public static void SetBrowserEnvironmentVariable(string browserExePath)
+        {
+            if (string.IsNullOrWhiteSpace(browserExePath))
+                return;
+
+            Environment.SetEnvironmentVariable("BROWSER", browserExePath);
+
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return;
+
+            try
+            {
+                using (RegistryKey envKey = Registry.CurrentUser.CreateSubKey("Environment"))
+                {
+                    if (envKey != null)
+                    {
+                        envKey.SetValue("BROWSER", browserExePath, RegistryValueKind.String);
+                        envKey.Flush();
+                    }
+                }
+
+                NativeMethods.BroadcastEnvironmentChange();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not persist HKCU\\Environment\\BROWSER: {ex.Message}");
+            }
+        }
+
+        private static void RegisterProgId(string progId, string friendlyName, string exePath, bool isUrlProtocol = false)
         {
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{progId}"))
             {
                 key?.SetValue(string.Empty, friendlyName);
+                if (isUrlProtocol)
+                    key?.SetValue("URL Protocol", string.Empty);
             }
             using (RegistryKey iconKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{progId}\DefaultIcon"))
             {
@@ -537,6 +685,18 @@ namespace OpenGFN.Installers
             using (RegistryKey cmdKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{progId}\shell\open\command"))
             {
                 cmdKey?.SetValue(string.Empty, $"\"{exePath}\" \"%1\"");
+            }
+        }
+
+        private static void AssociateProtocols(string progId, string silentDir, params string[] protocols)
+        {
+            string setUserFta = Path.Combine(silentDir, "SetUserFTA.exe");
+            if (!File.Exists(setUserFta))
+                return;
+
+            foreach (string proto in protocols)
+            {
+                RunSetUserFta(setUserFta, proto, progId);
             }
         }
 
@@ -554,22 +714,27 @@ namespace OpenGFN.Installers
 
                 if (hasFtaTool)
                 {
-                    try
-                    {
-                        using (Process p = SteamDetach.StartClean(new ProcessStartInfo
-                        {
-                            FileName = setUserFta,
-                            Arguments = $"{ext} {progId}",
-                            CreateNoWindow = true,
-                            WindowStyle = ProcessWindowStyle.Hidden
-                        }))
-                        {
-                            p?.WaitForExit(2000);
-                        }
-                    }
-                    catch { }
+                    RunSetUserFta(setUserFta, ext, progId);
                 }
             }
+        }
+
+        private static void RunSetUserFta(string setUserFta, string extensionOrProtocol, string progId)
+        {
+            try
+            {
+                using (Process p = SteamDetach.StartClean(new ProcessStartInfo
+                {
+                    FileName = setUserFta,
+                    Arguments = $"{extensionOrProtocol} {progId}",
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                }))
+                {
+                    p?.WaitForExit(3000);
+                }
+            }
+            catch { }
         }
 
         private static async Task<List<SilentAppEntry>> LoadManifestAsync(string manifestUrl)

@@ -24,6 +24,15 @@ namespace OpenGFN.Desktop
 
             try
             {
+                GeminiPersistenceManager.BackupPersistedCredentials(baseDirectory, forceLog: true);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Final Antigravity credential flush skipped: {ex.Message}");
+            }
+
+            try
+            {
                 using (var sync = new ShortcutSync(baseDirectory))
                 {
                     sync.SyncDesktopNow();
