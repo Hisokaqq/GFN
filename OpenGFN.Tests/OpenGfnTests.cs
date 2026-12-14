@@ -133,13 +133,16 @@ namespace OpenGFN.Tests
                 "{\"runStartupBatch\":false,\"steamInputEnabled\":true,\"bingWallpaper\":false}");
 
             Settings.Load(dir);
-            Assert.Equal(4, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(5, Settings.Current.SettingsSchemaVersion);
             Assert.True(Settings.Current.AutoHideConsole);
             Assert.True(Settings.Current.SessionHotkeysEnabled);
             Assert.True(Settings.Current.InstallDotNetRuntimes);
             Assert.True(Settings.Current.EnableNvapiMaxPerf);
             Assert.True(Settings.Current.SteamInputEnabled);
             Assert.True(Settings.Current.GoogleDriveAutoBackupEnabled);
+            Assert.True(Settings.Current.LocalAiWebToolsEnabled);
+            Assert.True(Settings.Current.LocalAiAutonomousTools);
+            Assert.Equal(8081, Settings.Current.LocalAiBridgePort);
             Assert.Equal(5, Settings.Current.GoogleDriveBackupIntervalMinutes);
             Assert.Equal(5, Settings.Current.GoogleDriveSnapshotsToKeep);
             Assert.Equal(4, Settings.Current.GoogleDriveExtraFolders.Count);
@@ -966,19 +969,23 @@ namespace OpenGFN.Tests
                 "{\"settingsSchemaVersion\":3,\"googleDriveAutoBackupEnabled\":true}");
 
             Settings.Load(baseDir);
-            Assert.Equal(4, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(5, Settings.Current.SettingsSchemaVersion);
             Assert.Contains(@"%USERPROFILE%\Documents", Settings.Current.GoogleDriveExtraFolders);
             Assert.Contains(@"%USERPROFILE%\Saved Games", Settings.Current.GoogleDriveExtraFolders);
             Assert.Contains(@"%USERPROFILE%\AppData\LocalLow", Settings.Current.GoogleDriveExtraFolders);
             Assert.Contains(@"C:\Program Files (x86)\Steam\userdata", Settings.Current.GoogleDriveExtraFolders);
 
-            // User explicitly removes all folders and saves -> reloading must keep it empty
+            // User explicitly removes all folders and disables autonomous tools -> reloading must preserve opt-outs
             Settings.Current.GoogleDriveExtraFolders.Clear();
+            Settings.Current.LocalAiAutonomousTools = false;
+            Settings.Current.LocalAiWebToolsEnabled = false;
             Settings.Save();
 
             Settings.Load(baseDir);
-            Assert.Equal(4, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(5, Settings.Current.SettingsSchemaVersion);
             Assert.Empty(Settings.Current.GoogleDriveExtraFolders);
+            Assert.False(Settings.Current.LocalAiAutonomousTools);
+            Assert.False(Settings.Current.LocalAiWebToolsEnabled);
         }
 
         [Fact]
@@ -1377,7 +1384,7 @@ namespace OpenGFN.Tests
                 Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "llama-server.exe")));
                 Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "cudart64_12.dll")));
                 Assert.False(File.Exists(Path.Combine(baseDir, "evil.dll")));
-                Assert.Equal(modelBytes, File.ReadAllBytes(LocalAiManager.GetDefaultModelPath(baseDir)));
+                Assert.Equal(modelBytes, File.ReadAllBytes(LocalAiManager.ResolveModelPath(baseDir, settings.LocalAiModelPath, settings.LocalAiModelUrl)));
                 Assert.True(Directory.Exists(LocalAiManager.GetChatProfileDir(baseDir)));
                 Assert.True(File.Exists(LocalAiManager.GetConfigPath(baseDir)));
                 Assert.True(File.Exists(LocalAiManager.GetWebUiConfigPath(baseDir)));
@@ -1429,6 +1436,291 @@ namespace OpenGFN.Tests
                     CancellationToken.None,
                     http);
                 Assert.Equal(LocalAiServerState.LoadingModel, loadingState);
+            }
+        }
+
+        [Fact]
+        public void LocalAi_DefaultModelIsAbliterated_WithStandardFallbackAndPwshCommandResolution()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_Abliterated");
+            Directory.CreateDirectory(baseDir);
+
+            Assert.Contains("abliterated", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(".gguf", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(
+                Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultModelFileName),
+                LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl));
+
+            // Standard fallback URL keeps backward compatibility with existing standard downloads
+            Assert.Equal(
+                Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.StandardModelFileName),
+                LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.StandardModelUrl));
+
+            var uncensoredSettings = new Settings { LocalAiModelUrl = LocalAiManager.DefaultModelUrl };
+            var standardSettings = new Settings { LocalAiModelUrl = LocalAiManager.StandardModelUrl };
+            Assert.True(LocalAiManager.IsUsingUncensoredModel(uncensoredSettings));
+            Assert.False(LocalAiManager.IsUsingUncensoredModel(standardSettings));
+
+            // Bridge port never collides with llama-server port
+            Assert.Equal(8081, LocalAiManager.ClampBridgePort(8080, 8080));
+            Assert.Equal(8090, LocalAiManager.ClampBridgePort(8090, 8080));
+
+            // Portable pwsh.exe resolution (never Windows inbox powershell.exe)
+            string fakePwsh = Path.Combine(baseDir, "SilentApps", "Powershell", "pwsh.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(fakePwsh));
+            File.WriteAllText(fakePwsh, "pwsh");
+
+            ProcessStartInfo psi = LocalAiAgentBridge.BuildShellCommandStartInfo(baseDir, "Get-Date");
+            Assert.Equal(fakePwsh, psi.FileName);
+            Assert.Contains("-EncodedCommand", psi.Arguments);
+            Assert.DoesNotContain("powershell.exe", psi.FileName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void LocalAiAgentBridge_HtmlExtractionAndDuckDuckGoParser_ExtractCleanResults()
+        {
+            string ddgHtml = @"
+                <html><body>
+                  <div class=""result"">
+                    <a class=""result__a"" href=""//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fdocs&amp;rut=abc"">Example <b>Docs</b></a>
+                    <a class=""result__snippet"">Fast &amp; clean guide for local LLMs.</a>
+                  </div>
+                </body></html>";
+
+            List<(string Title, string Url, string Snippet)> results = LocalAiAgentBridge.ParseDuckDuckGoHtmlResults(ddgHtml, 5);
+            Assert.Single(results);
+            Assert.Equal("Example Docs", results[0].Title);
+            Assert.Equal("https://example.com/docs", results[0].Url);
+            Assert.Equal("Fast & clean guide for local LLMs.", results[0].Snippet);
+
+            string pageHtml = @"<html><head><title>RTX 5080 Specs</title><style>body{color:red}</style></head>
+                <body><script>alert('ignore')</script><h1>RTX 5080</h1><p>48 GB VRAM &amp; Blackwell.</p></body></html>";
+            string readable = LocalAiAgentBridge.ExtractReadableTextFromHtml(pageHtml);
+            Assert.Contains("Title: RTX 5080 Specs", readable);
+            Assert.Contains("RTX 5080", readable);
+            Assert.Contains("48 GB VRAM & Blackwell.", readable);
+            Assert.DoesNotContain("alert('ignore')", readable);
+            Assert.DoesNotContain("color:red", readable);
+        }
+
+        [Fact]
+        public async Task LocalAiAgentBridge_EndToEndTools_WebSearchFetchVmToolsToggleAndChatPersistence()
+        {
+            string baseDir = Path.Combine(_tempRoot, "GFNUnchained_BridgeE2E");
+            Directory.CreateDirectory(baseDir);
+
+            var cfgSettings = new Settings
+            {
+                LocalAiPort = 8080,
+                LocalAiBridgePort = GetFreeLoopbackPortForTest(),
+                LocalAiWebToolsEnabled = true,
+                LocalAiAutonomousTools = true,
+                LocalAiSystemPrompt = "Unrestricted test assistant."
+            };
+            LocalAiManager.SaveConfig(baseDir, cfgSettings);
+
+            string targetFile = Path.Combine(baseDir, "agent-output.txt");
+            var fakeUpstream = new FakeAgentBridgeUpstreamHandler(targetFile);
+
+            using (var upstreamHttp = new HttpClient(fakeUpstream))
+            using (var bridge = new LocalAiAgentBridge(
+                baseDir,
+                cfgSettings.LocalAiBridgePort,
+                llamaBaseUrlOverride: "https://mock-llama.local",
+                llmHttpClient: upstreamHttp,
+                webHttpClient: upstreamHttp,
+                searchEndpointTemplate: "https://mock-search.local/html/?q={0}"))
+            {
+                bridge.Start();
+
+                using (var client = new HttpClient())
+                {
+                    // 1. Built-in dark Web Chat UI served at /
+                    string html = await client.GetStringAsync(bridge.BridgeBaseUrl + "/");
+                    Assert.Contains("GFN UNCHAINED", html);
+
+                    // 2. Status endpoint reports llama Ready + live tools enabled
+                    string statusJson = await client.GetStringAsync(bridge.BridgeBaseUrl + "/api/status");
+                    Dictionary<string, object> status = MiniJson.ParseObject(statusJson);
+                    Assert.True(MiniJson.GetBool(status, "bridgeReady"));
+                    Assert.Equal("Ready", MiniJson.GetString(status, "llamaState"));
+                    Assert.True(MiniJson.GetBool(status, "webToolsEnabled"));
+                    Assert.True(MiniJson.GetBool(status, "vmToolsEnabled"));
+
+                    // 3. Full agentic turn: web_search -> fetch_url -> write_file -> final reply
+                    string chatReq = MiniJson.Serialize(new Dictionary<string, object>
+                    {
+                        ["message"] = "Search docs, fetch page, and save summary to disk."
+                    });
+                    using (var content = new StringContent(chatReq, Encoding.UTF8, "application/json"))
+                    using (HttpResponseMessage resp = await client.PostAsync(bridge.BridgeBaseUrl + "/api/chat", content))
+                    {
+                        string respBody = await resp.Content.ReadAsStringAsync();
+                        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+                        Dictionary<string, object> data = MiniJson.ParseObject(respBody);
+                        string chatId = MiniJson.GetString(data, "chatId");
+                        Assert.False(string.IsNullOrEmpty(chatId));
+                        Assert.Contains("Blackwell 48GB", MiniJson.GetString(data, "reply"));
+
+                        var toolEvents = data["toolEvents"] as List<object>;
+                        Assert.NotNull(toolEvents);
+                        Assert.Equal(3, toolEvents.Count);
+
+                        // Verify write_file tool actually wrote to disk and chat persisted under LocalAI\chats\
+                        Assert.True(File.Exists(targetFile));
+                        Assert.Equal("Saved by Local AI Agent", File.ReadAllText(targetFile));
+                        Assert.True(File.Exists(LocalAiAgentBridge.GetChatFilePath(baseDir, chatId)));
+
+                        // Verify GET /api/chats and GET /api/chats/<id>
+                        string listJson = await client.GetStringAsync(bridge.BridgeBaseUrl + "/api/chats");
+                        Assert.Contains(chatId, listJson);
+
+                        string loadedChatJson = await client.GetStringAsync(bridge.BridgeBaseUrl + "/api/chats/" + chatId);
+                        Assert.Contains("Blackwell 48GB", loadedChatJson);
+
+                        // Delete chat cleanly
+                        using (HttpResponseMessage delResp = await client.DeleteAsync(bridge.BridgeBaseUrl + "/api/chats/" + chatId))
+                        {
+                            Assert.Equal(HttpStatusCode.OK, delResp.StatusCode);
+                        }
+                        Assert.False(File.Exists(LocalAiAgentBridge.GetChatFilePath(baseDir, chatId)));
+                    }
+                }
+
+                // 4. Verify autonomous VM tools are blocked when toggle is disabled
+                AgentToolExecutionResult blockedWrite = await bridge.ExecuteToolCallAsync(
+                    "write_file",
+                    MiniJson.Serialize(new Dictionary<string, object> { ["path"] = targetFile + ".blocked", ["content"] = "nope" }),
+                    webToolsEnabled: true,
+                    vmToolsEnabled: false,
+                    CancellationToken.None);
+                Assert.False(blockedWrite.Succeeded);
+                Assert.Contains("disabled", blockedWrite.Output, StringComparison.OrdinalIgnoreCase);
+                Assert.False(File.Exists(targetFile + ".blocked"));
+
+                // 5. Verify run_command executes cleanly when VM tools are enabled
+                AgentToolExecutionResult cmdResult = await bridge.ExecuteToolCallAsync(
+                    "run_command",
+                    MiniJson.Serialize(new Dictionary<string, object> { ["command"] = "echo GFN_BRIDGE_OK" }),
+                    webToolsEnabled: true,
+                    vmToolsEnabled: true,
+                    CancellationToken.None);
+                Assert.True(cmdResult.Succeeded);
+                Assert.Contains("GFN_BRIDGE_OK", cmdResult.Output);
+            }
+        }
+
+        private static int GetFreeLoopbackPortForTest()
+        {
+            var tcp = new TcpListener(IPAddress.Loopback, 0);
+            tcp.Start();
+            try { return ((IPEndPoint)tcp.LocalEndpoint).Port; }
+            finally { tcp.Stop(); }
+        }
+
+        private sealed class FakeAgentBridgeUpstreamHandler : HttpMessageHandler
+        {
+            private readonly string _targetFilePath;
+            private int _llmTurn;
+
+            public FakeAgentBridgeUpstreamHandler(string targetFilePath) => _targetFilePath = targetFilePath;
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                string host = request.RequestUri.Host;
+                string path = request.RequestUri.AbsolutePath;
+
+                if (host == "mock-search.local")
+                {
+                    string ddg = "<html><body><a class=\"result__a\" href=\"https://mock-web.local/spec\">GPU Spec</a><a class=\"result__snippet\">Blackwell 48GB info</a></body></html>";
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ddg, Encoding.UTF8, "text/html") });
+                }
+
+                if (host == "mock-web.local")
+                {
+                    string page = "<html><head><title>GPU Spec</title></head><body><p>RTX 5080 Blackwell 48GB VRAM verified.</p></body></html>";
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page, Encoding.UTF8, "text/html") });
+                }
+
+                if (host == "mock-llama.local" && path == "/health")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"status\":\"ok\"}", Encoding.UTF8, "application/json") });
+                }
+
+                if (host == "mock-llama.local" && path == "/v1/chat/completions")
+                {
+                    _llmTurn++;
+                    Dictionary<string, object> msg;
+                    if (_llmTurn == 1)
+                    {
+                        msg = new Dictionary<string, object>
+                        {
+                            ["role"] = "assistant",
+                            ["content"] = null,
+                            ["tool_calls"] = new List<object>
+                            {
+                                new Dictionary<string, object>
+                                {
+                                    ["id"] = "call_1",
+                                    ["type"] = "function",
+                                    ["function"] = new Dictionary<string, object>
+                                    {
+                                        ["name"] = "web_search",
+                                        ["arguments"] = MiniJson.Serialize(new Dictionary<string, object> { ["query"] = "RTX 5080 Blackwell" })
+                                    }
+                                }
+                            }
+                        };
+                    }
+                    else if (_llmTurn == 2)
+                    {
+                        msg = new Dictionary<string, object>
+                        {
+                            ["role"] = "assistant",
+                            ["content"] = null,
+                            ["tool_calls"] = new List<object>
+                            {
+                                new Dictionary<string, object>
+                                {
+                                    ["id"] = "call_2",
+                                    ["type"] = "function",
+                                    ["function"] = new Dictionary<string, object>
+                                    {
+                                        ["name"] = "fetch_url",
+                                        ["arguments"] = MiniJson.Serialize(new Dictionary<string, object> { ["url"] = "https://mock-web.local/spec" })
+                                    }
+                                },
+                                new Dictionary<string, object>
+                                {
+                                    ["id"] = "call_3",
+                                    ["type"] = "function",
+                                    ["function"] = new Dictionary<string, object>
+                                    {
+                                        ["name"] = "write_file",
+                                        ["arguments"] = MiniJson.Serialize(new Dictionary<string, object> { ["path"] = _targetFilePath, ["content"] = "Saved by Local AI Agent" })
+                                    }
+                                }
+                            }
+                        };
+                    }
+                    else
+                    {
+                        msg = new Dictionary<string, object>
+                        {
+                            ["role"] = "assistant",
+                            ["content"] = "Verified Blackwell 48GB VRAM from live web fetch and saved summary to disk."
+                        };
+                    }
+
+                    string json = MiniJson.Serialize(new Dictionary<string, object>
+                    {
+                        ["choices"] = new List<object> { new Dictionary<string, object> { ["index"] = 0, ["message"] = msg } }
+                    });
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             }
         }
 

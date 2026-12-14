@@ -18,7 +18,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\OpenGFN\AI\MiniJson.cs" Link="Linked\MiniJson.cs" />
     <Compile Include="..\OpenGFN\AI\LocalAiManager.cs" Link="Linked\LocalAiManager.cs" />
+    <Compile Include="..\OpenGFN\AI\LocalAiAgentBridge.cs" Link="Linked\LocalAiAgentBridge.cs" />
     <Compile Include="..\OpenGFN\Core\Logger.cs" Link="Linked\Logger.cs" />
     <Compile Include="..\OpenGFN\Core\BootProfiler.cs" Link="Linked\BootProfiler.cs" />
     <Compile Include="..\OpenGFN\Core\SystemMonitor.cs" Link="Linked\SystemMonitor.cs" />

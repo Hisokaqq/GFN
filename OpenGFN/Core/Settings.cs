@@ -23,7 +23,7 @@ namespace OpenGFN.Core
         };
 
         [DataMember(Name = "settingsSchemaVersion")]
-        public int SettingsSchemaVersion { get; set; } = 4;
+        public int SettingsSchemaVersion { get; set; } = 5;
 
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
@@ -108,11 +108,20 @@ namespace OpenGFN.Core
         [DataMember(Name = "localAiPort")]
         public int LocalAiPort { get; set; } = LocalAiManager.DefaultPort;
 
+        [DataMember(Name = "localAiBridgePort")]
+        public int LocalAiBridgePort { get; set; } = LocalAiManager.DefaultBridgePort;
+
         [DataMember(Name = "localAiContextSize")]
         public int LocalAiContextSize { get; set; } = LocalAiManager.DefaultContextSize;
 
         [DataMember(Name = "localAiGpuLayers")]
         public int LocalAiGpuLayers { get; set; } = LocalAiManager.DefaultGpuLayers;
+
+        [DataMember(Name = "localAiWebToolsEnabled")]
+        public bool LocalAiWebToolsEnabled { get; set; } = true;
+
+        [DataMember(Name = "localAiAutonomousTools")]
+        public bool LocalAiAutonomousTools { get; set; } = true;
 
         [DataMember(Name = "localAiLlamaCppUrl")]
         public string LocalAiLlamaCppUrl { get; set; } = LocalAiManager.DefaultLlamaCppCudaUrl;
@@ -154,8 +163,11 @@ namespace OpenGFN.Core
             GeminiApiKey = string.Empty;
             LocalAiAutoStart = false;
             LocalAiPort = LocalAiManager.DefaultPort;
+            LocalAiBridgePort = LocalAiManager.DefaultBridgePort;
             LocalAiContextSize = LocalAiManager.DefaultContextSize;
             LocalAiGpuLayers = LocalAiManager.DefaultGpuLayers;
+            LocalAiWebToolsEnabled = true;
+            LocalAiAutonomousTools = true;
             LocalAiLlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl;
             LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
             LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
@@ -227,6 +239,15 @@ namespace OpenGFN.Core
                 changed = true;
             }
 
+            if (loaded.SettingsSchemaVersion < 5)
+            {
+                loaded.LocalAiWebToolsEnabled = true;
+                loaded.LocalAiAutonomousTools = true;
+                loaded.LocalAiBridgePort = LocalAiManager.ClampBridgePort(loaded.LocalAiBridgePort, loaded.LocalAiPort);
+                loaded.SettingsSchemaVersion = 5;
+                changed = true;
+            }
+
             if (loaded.GoogleDriveExtraFolders == null)
             {
                 loaded.GoogleDriveExtraFolders = new List<string>();
@@ -266,6 +287,10 @@ namespace OpenGFN.Core
             int clampedPort = LocalAiManager.ClampPort(loaded.LocalAiPort);
             if (loaded.LocalAiPort != clampedPort)
             { loaded.LocalAiPort = clampedPort; changed = true; }
+
+            int clampedBridgePort = LocalAiManager.ClampBridgePort(loaded.LocalAiBridgePort, loaded.LocalAiPort);
+            if (loaded.LocalAiBridgePort != clampedBridgePort)
+            { loaded.LocalAiBridgePort = clampedBridgePort; changed = true; }
 
             int clampedCtx = LocalAiManager.ClampContextSize(loaded.LocalAiContextSize);
             if (loaded.LocalAiContextSize != clampedCtx)

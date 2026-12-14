@@ -25,7 +25,7 @@ namespace OpenGFN.Desktop
 
             try
             {
-                LocalAiManager.StopServer();
+                LocalAiManager.StopServer(baseDirectory, Settings.Current.LocalAiBridgePort);
             }
             catch (Exception ex)
             {

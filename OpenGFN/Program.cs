@@ -51,6 +51,7 @@ namespace OpenGFN
             string customAppsJsonPath = null;
             bool openSettingsOnly = false;
             bool openLocalAiChat = false;
+            bool runLocalAiBridge = false;
             bool shutdownSession = false;
             bool detachTrampoline = false;
             bool isDetached = false;
@@ -68,6 +69,10 @@ namespace OpenGFN
                 else if (args[i] == "--local-ai-chat")
                 {
                     openLocalAiChat = true;
+                }
+                else if (args[i] == "--local-ai-bridge")
+                {
+                    runLocalAiBridge = true;
                 }
                 else if (args[i] == "--shutdown")
                 {
@@ -114,6 +119,27 @@ namespace OpenGFN
                 NativeMethods.FreeConsole();
 
                 await LocalAiManager.LaunchChatFromShortcutAsync(baseDir);
+                return;
+            }
+
+            if (runLocalAiBridge)
+            {
+                IntPtr bridgeConsole = NativeMethods.GetConsoleWindow();
+                if (bridgeConsole != IntPtr.Zero)
+                    NativeMethods.ShowWindow(bridgeConsole, NativeMethods.SW_HIDE);
+                NativeMethods.FreeConsole();
+
+                using (var bridgeMutex = new Mutex(false, LocalAiAgentBridge.BridgeMutexName, out bool createdNew))
+                {
+                    if (!createdNew)
+                        return;
+
+                    int bridgePort = LocalAiManager.ClampBridgePort(Settings.Current.LocalAiBridgePort, Settings.Current.LocalAiPort);
+                    using (var bridge = new LocalAiAgentBridge(baseDir, bridgePort))
+                    {
+                        await bridge.RunUntilStoppedAsync();
+                    }
+                }
                 return;
             }
 
