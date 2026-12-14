@@ -334,11 +334,22 @@ namespace OpenGFN.AI
                     new Dictionary<string, object>
                     {
                         ["kind"] = "effort",
-                        ["values"] = new List<object> { "none", "low", "medium", "high" },
-                        ["default"] = "medium"
+                        ["values"] = new List<object> { "none", "low", "medium", "high" }
+                    },
+                    new Dictionary<string, object>
+                    {
+                        ["kind"] = "budget",
+                        ["min"] = 0,
+                        ["max"] = 81920
                     }
                 },
+                ["supportedEfforts"] = new List<object> { "none", "low", "medium", "high" },
                 ["selectableEfforts"] = new List<object> { "none", "low", "medium", "high" },
+                ["thinkingTokenLimits"] = new Dictionary<string, object>
+                {
+                    ["min"] = 0,
+                    ["max"] = 81920
+                },
                 ["defaultEffort"] = "medium"
             });
 
@@ -440,10 +451,12 @@ INSERT INTO user_model (
     1, 0, 0, 'a0', {nowMs}, {nowMs}
 )
 ON CONFLICT(id) DO UPDATE SET
+    preset_model_id = NULL,
     name = excluded.name,
     capabilities = excluded.capabilities,
     input_modalities = excluded.input_modalities,
     input_modalities_explicit = 1,
+    output_modalities = excluded.output_modalities,
     endpoint_types = excluded.endpoint_types,
     context_window = excluded.context_window,
     supports_streaming = 1,

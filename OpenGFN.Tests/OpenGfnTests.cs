@@ -1706,7 +1706,9 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
 
                 string modelReasoning = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
                     verifyDb, "SELECT reasoning FROM user_model WHERE id = 'gfn-local-ai::Qwen4-35B-A3B';");
+                Assert.Contains("\"supportedEfforts\":[\"none\",\"low\",\"medium\",\"high\"]", modelReasoning);
                 Assert.Contains("\"selectableEfforts\":[\"none\",\"low\",\"medium\",\"high\"]", modelReasoning);
+                Assert.Contains("\"kind\":\"budget\"", modelReasoning);
 
                 string defaultModelPref = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
                     verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.default_model_id';");
