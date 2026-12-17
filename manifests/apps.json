@@ -94,5 +94,13 @@
     "run": "false",
     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/windows-x64/cli_windows_x64.exe",
     "version": "1.5.30"
+  },
+  {
+    "name": "qBittorrent",
+    "fileExtension": "zip",
+    "exeName": "qbittorrent.exe",
+    "run": "false",
+    "url": "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/qBittorrent.zip",
+    "version": "1.0.0"
   }
 ]
