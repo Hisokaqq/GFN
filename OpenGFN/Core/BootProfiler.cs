@@ -310,7 +310,7 @@ namespace OpenGFN.Core
                 long workspaceBytes = CalculateDirectorySizeBytes(baseDirectory);
                 lines.Add($"  • Workspace Total                  {FormatSizeWithGb(workspaceBytes)}");
 
-                string[] folders = { "PortableApps", "SilentApps", "Zxplorer", "Game Saves", "RegistryBackups" };
+                string[] folders = { "PortableApps", "SilentApps", "WinXShell", "Zxplorer", "Game Saves", "RegistryBackups" };
                 foreach (string folder in folders)
                 {
                     string full = Path.Combine(baseDirectory, folder);

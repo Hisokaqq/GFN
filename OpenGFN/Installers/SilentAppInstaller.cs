@@ -581,7 +581,9 @@ namespace OpenGFN.Installers
             string portableDir = Path.Combine(baseDirectory, "PortableApps");
             string waterfoxExe = FindPortableBinary(Path.Combine(portableDir, "Waterfox"), "waterfox.exe");
             string nppExe = FindPortableBinary(Path.Combine(portableDir, "Notepad++"), "notepad++.exe");
-            string peazipExe = FindPortableBinary(Path.Combine(portableDir, "PeaZip File Explorer Archiver"), "PeaZip File Explorer Archiver.exe");
+            string peazipDir = Path.Combine(portableDir, "PeaZip File Explorer Archiver");
+            string peazipExe = FindPortableBinary(peazipDir, "peazip.exe")
+                ?? FindPortableBinary(peazipDir, "PeaZip File Explorer Archiver.exe");
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return;

@@ -123,20 +123,31 @@ namespace OpenGFN.Desktop
 
                     // Purge any bundled SalsaNOW wallpaper images inside the extracted shell package
                     PurgeBundledLegacyWallpapers(appDir);
+                    await SyncShellWallpaperAsync(baseDirectory, appDir);
 
                     if (string.Equals(shell.Run, "true", StringComparison.OrdinalIgnoreCase))
                     {
                         string exePath = Path.Combine(appDir, shell.ExeName);
                         if (File.Exists(exePath))
                         {
-                            Logger.Info($"Starting GFN Unchained desktop shell: {exePath}");
-                            SteamDetach.StartClean(new ProcessStartInfo
+                            string shellProcName = Path.GetFileNameWithoutExtension(exePath);
+                            if (!IsProcessRunning(shellProcName))
                             {
-                                FileName = exePath,
-                                WorkingDirectory = appDir
-                            });
+                                Logger.Info($"Starting GFN Unchained desktop shell: {exePath}");
+                                SteamDetach.StartClean(new ProcessStartInfo
+                                {
+                                    FileName = exePath,
+                                    WorkingDirectory = appDir
+                                });
+                            }
+                            else
+                            {
+                                Logger.Info($"Desktop shell '{shellProcName}' is already running.");
+                            }
+
                             launchedShellExe = exePath;
                             launchedShellDir = appDir;
+                            _ = LaunchTaskbarFixerIfPresentAsync(appDir, token);
                             _ = CloseStartHookWindowAsync(token);
                         }
                     }
@@ -172,7 +183,8 @@ namespace OpenGFN.Desktop
                 {
                     string name = Path.GetFileName(img);
                     if (name.IndexOf("Salsa", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        name.IndexOf("WallpaperWin11", StringComparison.OrdinalIgnoreCase) >= 0)
+                        name.IndexOf("WallpaperWin11", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        string.Equals(name, "wallpaper.jpga", StringComparison.OrdinalIgnoreCase))
                     {
                         try { File.Delete(img); } catch { }
                     }
@@ -181,6 +193,96 @@ namespace OpenGFN.Desktop
             catch
             {
             }
+        }
+
+        private static async Task SyncShellWallpaperAsync(string baseDirectory, string shellDir)
+        {
+            if (string.IsNullOrWhiteSpace(baseDirectory) || string.IsNullOrWhiteSpace(shellDir) || !Directory.Exists(shellDir))
+                return;
+
+            string shellConfig = Path.Combine(shellDir, "WinXShell.jcfg");
+            string shellWallpaper = Path.Combine(shellDir, "wallpaper.jpg");
+            if (!File.Exists(shellConfig) && !File.Exists(shellWallpaper))
+                return;
+
+            try
+            {
+                string wallDir = Path.Combine(baseDirectory, "Wallpapers");
+                Directory.CreateDirectory(wallDir);
+
+                string sourceWallpaper = null;
+                if (!string.IsNullOrWhiteSpace(Settings.Current.CustomWallpaperPath) &&
+                    File.Exists(Settings.Current.CustomWallpaperPath))
+                {
+                    sourceWallpaper = Settings.Current.CustomWallpaperPath;
+                }
+                else
+                {
+                    sourceWallpaper = await EnsureSignatureWallpaperAsync(wallDir);
+                }
+
+                if (!string.IsNullOrEmpty(sourceWallpaper) && File.Exists(sourceWallpaper))
+                {
+                    File.Copy(sourceWallpaper, shellWallpaper, overwrite: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static async Task LaunchTaskbarFixerIfPresentAsync(string shellDir, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(shellDir))
+                return;
+
+            string fixerExe = Path.Combine(shellDir, "WSSolution.exe");
+            if (!File.Exists(fixerExe))
+                return;
+
+            try
+            {
+                await Task.Delay(1500, token);
+                if (!IsProcessRunning("WSSolution"))
+                {
+                    SteamDetach.StartClean(new ProcessStartInfo
+                    {
+                        FileName = fixerExe,
+                        WorkingDirectory = shellDir
+                    });
+                    Logger.Info("Started WinXShell taskbar helper (WSSolution.exe).");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not start WSSolution.exe: {ex.Message}");
+            }
+        }
+
+        private static bool IsProcessRunning(string processName)
+        {
+            if (string.IsNullOrWhiteSpace(processName))
+                return false;
+
+            Process[] procs = Process.GetProcessesByName(processName);
+            bool alive = false;
+            foreach (Process p in procs)
+            {
+                try
+                {
+                    if (!p.HasExited)
+                        alive = true;
+                }
+                catch { }
+                finally
+                {
+                    p.Dispose();
+                }
+            }
+            return alive;
         }
 
         private static async Task CloseStartHookWindowAsync(CancellationToken token)
@@ -207,7 +309,7 @@ namespace OpenGFN.Desktop
                 while (!token.IsCancellationRequested)
                 {
                     await Task.Delay(5000, token);
-                    if (IsDesktopAvailable())
+                    if (IsDesktopAvailable(customShellExe))
                     {
                         if (!announced)
                         {
@@ -220,12 +322,16 @@ namespace OpenGFN.Desktop
                     announced = false;
                     if (!string.IsNullOrEmpty(customShellExe) && File.Exists(customShellExe))
                     {
-                        Logger.Warn($"Desktop shell not detected; restarting {Path.GetFileName(customShellExe)}...");
-                        SteamDetach.StartClean(new ProcessStartInfo
+                        string shellProcName = Path.GetFileNameWithoutExtension(customShellExe);
+                        if (!IsProcessRunning(shellProcName))
                         {
-                            FileName = customShellExe,
-                            WorkingDirectory = customShellDir
-                        });
+                            Logger.Warn($"Desktop shell not detected; restarting {Path.GetFileName(customShellExe)}...");
+                            SteamDetach.StartClean(new ProcessStartInfo
+                            {
+                                FileName = customShellExe,
+                                WorkingDirectory = customShellDir
+                            });
+                        }
                     }
                     else
                     {
@@ -253,28 +359,44 @@ namespace OpenGFN.Desktop
             });
         }
 
-        public static bool IsDesktopAvailable()
+        public static bool IsDesktopAvailable(string customShellExe = null)
         {
-            var explorerIds = new HashSet<uint>();
-            foreach (Process proc in Process.GetProcessesByName("explorer"))
+            var shellNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                try
+                "explorer",
+                "WinXShell"
+            };
+
+            if (!string.IsNullOrWhiteSpace(customShellExe))
+            {
+                string customName = Path.GetFileNameWithoutExtension(customShellExe);
+                if (!string.IsNullOrWhiteSpace(customName))
+                    shellNames.Add(customName);
+            }
+
+            var shellIds = new HashSet<uint>();
+            foreach (string procName in shellNames)
+            {
+                foreach (Process proc in Process.GetProcessesByName(procName))
                 {
-                    if (!proc.HasExited)
-                        explorerIds.Add((uint)proc.Id);
-                }
-                catch { }
-                finally
-                {
-                    proc.Dispose();
+                    try
+                    {
+                        if (!proc.HasExited)
+                            shellIds.Add((uint)proc.Id);
+                    }
+                    catch { }
+                    finally
+                    {
+                        proc.Dispose();
+                    }
                 }
             }
 
-            if (explorerIds.Count == 0)
+            if (shellIds.Count == 0)
                 return false;
 
-            return IsVisibleExplorerWindow("Progman", explorerIds) &&
-                   IsVisibleExplorerWindow("Shell_TrayWnd", explorerIds);
+            return IsVisibleExplorerWindow("Progman", shellIds) &&
+                   IsVisibleExplorerWindow("Shell_TrayWnd", shellIds);
         }
 
         private static bool IsVisibleExplorerWindow(string className, HashSet<uint> explorerIds)
@@ -387,6 +509,16 @@ namespace OpenGFN.Desktop
 
             if (!string.IsNullOrEmpty(chosenWallpaper) && File.Exists(chosenWallpaper))
             {
+                try
+                {
+                    string winXShellDir = Path.Combine(baseDirectory, "WinXShell");
+                    if (Directory.Exists(winXShellDir))
+                        File.Copy(chosenWallpaper, Path.Combine(winXShellDir, "wallpaper.jpg"), overwrite: true);
+                }
+                catch
+                {
+                }
+
                 SetWallpaperAndRegistry(chosenWallpaper);
                 Logger.Success($"Applied GFN Unchained wallpaper: {Path.GetFileName(chosenWallpaper)}");
 

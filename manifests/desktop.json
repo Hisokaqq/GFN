@@ -1,8 +1,8 @@
 [
   {
-    "name": "Zxplorer",
-    "exeName": "StartDesktop.exe",
+    "name": "WinXShell",
+    "exeName": "WinXShell.exe",
     "run": "true",
-    "url": "https://salsanowfiles.work/ExplorerContents/versions/Zxplorer-portable-20261028-2002.zip"
+    "url": "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/WinXShell_x64.zip"
   }
 ]

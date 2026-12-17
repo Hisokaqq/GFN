@@ -2,10 +2,10 @@
   {
     "name": "System Informer",
     "fileExtension": "zip",
-    "exeName": "systeminformer.exe",
+    "exeName": "SystemInformer.exe",
     "run": "false",
-    "url": "https://salsanowfiles.work/zips/System.Informer.zip",
-    "version": "1.0.0"
+    "url": "https://github.com/winsiderss/si-builds/releases/download/4.0.26345.1956/systeminformer-build-win64-bin.zip",
+    "version": "4.0.26345.1956"
   },
   {
     "name": "Explorer++",
@@ -20,7 +20,7 @@
     "fileExtension": "zip",
     "exeName": "7zFM.exe",
     "run": "false",
-    "url": "https://salsanowfiles.work/zipsV2/7-Zip.zip",
+    "url": "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/7-Zip.zip",
     "version": "2026.09.03"
   },
   {
@@ -36,7 +36,7 @@
     "fileExtension": "zip",
     "exeName": "fdm.exe",
     "run": "false",
-    "url": "https://salsanowfiles.work/zips/FDM.zip",
+    "url": "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/FDM.zip",
     "version": "1.0.0"
   },
   {
@@ -44,7 +44,7 @@
     "fileExtension": "exe",
     "exeName": "Roblox Cursor Fix.exe",
     "run": "false",
-    "url": "https://salsanowfiles.work/exes/CursorFixRobloxWorking6/RobloxCursorFix.exe",
+    "url": "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/Roblox.Cursor.Fix.exe",
     "version": "1.0.1"
   },
   {
@@ -58,18 +58,10 @@
   {
     "name": "PeaZip File Explorer Archiver",
     "fileExtension": "zip",
-    "exeName": "PeaZip File Explorer Archiver.exe",
+    "exeName": "peazip.exe",
     "run": "false",
-    "url": "https://salsanowfiles.work/zips/PeaZip.zip",
-    "version": "1.0.0"
-  },
-  {
-    "name": "CloudStore",
-    "fileExtension": "zip",
-    "exeName": "CloudStore.exe",
-    "run": "false",
-    "url": "https://salsanowfiles.work/zips/CloudStore.zip",
-    "version": "1.0.0"
+    "url": "https://github.com/peazip/PeaZip/releases/download/11.5.0/peazip_portable-11.5.0.WIN64.zip",
+    "version": "11.5.0"
   },
   {
     "name": "NVIDIA Profile Inspector",
@@ -84,32 +76,16 @@
     "fileExtension": "zip",
     "exeName": "waterfox.exe",
     "run": "false",
-    "url": "https://salsanowfiles.work/zips/Waterfox.zip",
-    "version": "1.0.1"
-  },
-  {
-    "name": "EZManifest",
-    "fileExtension": "zip",
-    "exeName": "EZManifest.exe",
-    "run": "false",
-    "url": "https://salsanowfiles.work/EZManifest/EZManifest-1.2.3.zip",
-    "version": "1.2.3"
+    "url": "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/Waterfox.zip",
+    "version": "1.0.2"
   },
   {
     "name": "Heroic Launcher",
     "fileExtension": "exe",
-    "exeName": "HeroicLauncherSalsaNOW.exe",
+    "exeName": "Heroic-Portable-x64.exe",
     "run": "false",
-    "url": "https://salsanowfiles.work/exes/HeroicLauncherSalsaNOW.exe",
-    "version": "1.0.0"
-  },
-  {
-    "name": "Steam 64-bit",
-    "fileExtension": "exe",
-    "exeName": "SalsaSteamStartup.exe",
-    "run": "false",
-    "url": "https://salsanowfiles.work/exes/SalsaSteamStartup.exe",
-    "version": "1.0.4"
+    "url": "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-Portable-x64.exe",
+    "version": "2.22.4"
   },
   {
     "name": "Antigravity CLI",

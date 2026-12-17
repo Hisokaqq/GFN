@@ -606,41 +606,45 @@ namespace OpenGFN.Tests
         {
             string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
 
-            // 1. All 15 desktop apps (including portable Antigravity CLI)
+            // 1. All 12 desktop apps (including portable Antigravity CLI, zero dead salsanowfiles.work URLs)
             string appsPath = Path.Combine(repoRoot, "manifests", "apps.json");
             using (FileStream fs = File.OpenRead(appsPath))
             {
                 var apps = (List<AppEntry>)new DataContractJsonSerializer(typeof(List<AppEntry>)).ReadObject(fs);
-                Assert.Equal(15, apps.Count);
-                Assert.Equal(15, DefaultManifests.GetDefaultDesktopApps().Count);
+                Assert.Equal(12, apps.Count);
+                Assert.Equal(12, DefaultManifests.GetDefaultDesktopApps().Count);
                 Assert.Contains(apps, a => a.Name == "Waterfox");
-                Assert.Contains(apps, a => a.Name == "Steam 64-bit");
                 Assert.Contains(apps, a => a.Name == "7-Zip");
-                Assert.Contains(apps, a => a.Name == "PeaZip File Explorer Archiver");
+                Assert.Contains(apps, a => a.Name == "PeaZip File Explorer Archiver" && a.ExeName == "peazip.exe");
                 Assert.Contains(apps, a => a.Name == "NVIDIA Profile Inspector");
                 Assert.Contains(apps, a => a.Name == "FDM");
                 Assert.Contains(apps, a => a.Name == "Heroic Launcher");
                 Assert.Contains(apps, a => a.Name == "Antigravity CLI" && a.ExeName == "agy.exe");
+                Assert.All(apps, a => Assert.DoesNotContain("salsanowfiles.work", a.Url, StringComparison.OrdinalIgnoreCase));
+                Assert.All(DefaultManifests.GetDefaultDesktopApps(), a => Assert.DoesNotContain("salsanowfiles.work", a.Url, StringComparison.OrdinalIgnoreCase));
             }
 
-            // 2. Silent apps (Powershell, Open-Shell, SetUserFTA)
+            // 2. Silent apps (Powershell 7)
             string silentPath = Path.Combine(repoRoot, "manifests", "silent-apps.json");
             using (FileStream fs = File.OpenRead(silentPath))
             {
                 var silent = (List<SilentAppEntry>)new DataContractJsonSerializer(typeof(List<SilentAppEntry>)).ReadObject(fs);
-                Assert.Equal(3, silent.Count);
+                Assert.Single(silent);
+                Assert.Single(DefaultManifests.GetDefaultSilentApps());
                 Assert.Contains(silent, s => s.Name == "Powershell" && s.FileName == "pwsh");
-                Assert.Contains(silent, s => s.Name == "Open-Shell");
-                Assert.Contains(silent, s => s.Name == "SetUserFTA");
+                Assert.All(silent, s => Assert.DoesNotContain("salsanowfiles.work", s.Url, StringComparison.OrdinalIgnoreCase));
             }
 
-            // 3. Desktop shell (Zxplorer / StartDesktop.exe)
+            // 3. Desktop shell (WinXShell / WinXShell.exe)
             string desktopPath = Path.Combine(repoRoot, "manifests", "desktop.json");
             using (FileStream fs = File.OpenRead(desktopPath))
             {
                 var shells = (List<DesktopShellEntry>)new DataContractJsonSerializer(typeof(List<DesktopShellEntry>)).ReadObject(fs);
                 Assert.Single(shells);
-                Assert.Equal("StartDesktop.exe", shells[0].ExeName);
+                Assert.Equal("WinXShell", shells[0].Name);
+                Assert.Equal("WinXShell.exe", shells[0].ExeName);
+                Assert.DoesNotContain("salsanowfiles.work", shells[0].Url, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal("WinXShell.exe", DefaultManifests.GetDefaultDesktopShells()[0].ExeName);
             }
 
             // 4. Game saves paths

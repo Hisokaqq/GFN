@@ -1151,7 +1151,9 @@ namespace OpenGFN.Desktop
                     return;
                 }
 
-                string peazip = FindPortableBinary(Path.Combine(portableRoot, "PeaZip File Explorer Archiver"), "PeaZip File Explorer Archiver.exe");
+                string peazipDir = Path.Combine(portableRoot, "PeaZip File Explorer Archiver");
+                string peazip = FindPortableBinary(peazipDir, "peazip.exe")
+                    ?? FindPortableBinary(peazipDir, "PeaZip File Explorer Archiver.exe");
                 if (!string.IsNullOrEmpty(peazip))
                 {
                     Process.Start(new ProcessStartInfo

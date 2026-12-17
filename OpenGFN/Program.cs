@@ -285,8 +285,8 @@ namespace OpenGFN
                 // 4. Sync desktop shortcuts (.bak mode)
                 BootProfiler.TimeStage("Desktop Shortcut Sync", () => shortcutSync.Start());
 
-                // 5. Parallel installation of Desktop Shell, 14 Desktop Apps, and Silent Tools (pwsh, Open-Shell, SetUserFTA)
-                Task desktopShellTask = BootProfiler.TimeStageAsync("Desktop Shell (Zxplorer)", () =>
+                // 5. Parallel installation of Desktop Shell, Desktop Apps, and Silent Tools (pwsh)
+                Task desktopShellTask = BootProfiler.TimeStageAsync("Desktop Shell (WinXShell)", () =>
                     DesktopManager.InstallAndStartDesktopShellAsync(
                         baseDir,
                         Settings.Current.DesktopManifestUrl,
