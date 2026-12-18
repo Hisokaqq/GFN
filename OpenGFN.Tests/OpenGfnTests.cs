@@ -606,13 +606,13 @@ namespace OpenGFN.Tests
         {
             string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
 
-            // 1. All 13 desktop apps (including portable Antigravity CLI and qBittorrent, zero dead salsanowfiles.work URLs)
+            // 1. All 14 desktop apps (including portable Antigravity CLI, qBittorrent, and WinRust, zero dead salsanowfiles.work URLs)
             string appsPath = Path.Combine(repoRoot, "manifests", "apps.json");
             using (FileStream fs = File.OpenRead(appsPath))
             {
                 var apps = (List<AppEntry>)new DataContractJsonSerializer(typeof(List<AppEntry>)).ReadObject(fs);
-                Assert.Equal(13, apps.Count);
-                Assert.Equal(13, DefaultManifests.GetDefaultDesktopApps().Count);
+                Assert.Equal(14, apps.Count);
+                Assert.Equal(14, DefaultManifests.GetDefaultDesktopApps().Count);
                 Assert.Contains(apps, a => a.Name == "Waterfox");
                 Assert.Contains(apps, a => a.Name == "7-Zip");
                 Assert.Contains(apps, a => a.Name == "PeaZip File Explorer Archiver" && a.ExeName == "peazip.exe");
@@ -621,6 +621,7 @@ namespace OpenGFN.Tests
                 Assert.Contains(apps, a => a.Name == "Heroic Launcher");
                 Assert.Contains(apps, a => a.Name == "Antigravity CLI" && a.ExeName == "agy.exe");
                 Assert.Contains(apps, a => a.Name == "qBittorrent" && a.ExeName == "qbittorrent.exe");
+                Assert.Contains(apps, a => a.Name == "WinRust" && a.FileExtension == "winrust" && a.ExeName == "rust-explorer.exe");
                 Assert.All(apps, a => Assert.DoesNotContain("salsanowfiles.work", a.Url, StringComparison.OrdinalIgnoreCase));
                 Assert.All(DefaultManifests.GetDefaultDesktopApps(), a => Assert.DoesNotContain("salsanowfiles.work", a.Url, StringComparison.OrdinalIgnoreCase));
             }
@@ -2521,6 +2522,148 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
                 {
                     return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(ms);
                 }
+            }
+        }
+
+        [Fact]
+        public async Task WinRustPayloadExtractor_And_AppInstaller_ExtractOnlyNonAdminPortableApps()
+        {
+            byte[] MakeDummyPe(string marker)
+            {
+                var buf = new byte[256];
+                buf[0] = (byte)'M';
+                buf[1] = (byte)'Z';
+                BitConverter.GetBytes(0x80).CopyTo(buf, 0x3C);
+                buf[0x80] = (byte)'P';
+                buf[0x81] = (byte)'E';
+                byte[] tag = Encoding.ASCII.GetBytes(marker);
+                Array.Copy(tag, 0, buf, 0xA0, Math.Min(tag.Length, 64));
+                return buf;
+            }
+
+            var embedded = new (string Name, byte[] Data)[]
+            {
+                ("rust-explorer.exe", MakeDummyPe("WINRUST-EXPLORER")),
+                ("topbar.exe", MakeDummyPe("WINRUST-TOPBAR")),
+                ("wiztree.exe", MakeDummyPe("WINRUST-DISK")),
+                ("photoview.exe", MakeDummyPe("WINRUST-PHOTO")),
+                ("Task manager.exe", MakeDummyPe("WINRUST-TASKMGR")),
+                ("wintools.exe", MakeDummyPe("WINRUST-TOOLS")),
+                ("debloat.exe", MakeDummyPe("ADMIN-DEBLOAT")),
+                ("purge.exe", MakeDummyPe("ADMIN-PURGE"))
+            };
+
+            byte[] syntheticInstaller = CreateSyntheticWinRustPe(embedded);
+            var discovered = WinRustPayloadExtractor.FindEmbeddedPayloads(syntheticInstaller);
+            Assert.Equal(embedded.Length, discovered.Count);
+
+            string tempRoot = Path.Combine(Path.GetTempPath(), "OpenGFN_WinRustTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string appsRoot = Path.Combine(tempRoot, "PortableApps");
+                var routes = new Dictionary<string, byte[]>
+                {
+                    ["/WinRust.exe"] = syntheticInstaller
+                };
+
+                using (var server = new MiniHttpServer(routes))
+                {
+                    string manifestJson = $@"[
+                      {{
+                        ""name"": ""WinRust"",
+                        ""fileExtension"": ""winrust"",
+                        ""exeName"": ""rust-explorer.exe"",
+                        ""run"": ""false"",
+                        ""url"": ""{server.BaseUrl}/WinRust.exe"",
+                        ""version"": ""0.8.5""
+                      }}
+                    ]";
+                    routes["/apps.json"] = Encoding.UTF8.GetBytes(manifestJson);
+
+                    await AppInstaller.InstallAllAsync(appsRoot, $"{server.BaseUrl}/apps.json", null, useBuiltInFallback: false);
+                    int requestsAfterFirstRun = server.RequestCount;
+
+                    string winRustDir = Path.Combine(appsRoot, "WinRust");
+                    Assert.True(File.Exists(Path.Combine(winRustDir, "rust-explorer.exe")));
+                    Assert.True(File.Exists(Path.Combine(winRustDir, "topbar.exe")));
+                    Assert.True(File.Exists(Path.Combine(winRustDir, "wiztree.exe")));
+                    Assert.True(File.Exists(Path.Combine(winRustDir, "photoview.exe")));
+                    Assert.True(File.Exists(Path.Combine(winRustDir, "Task manager.exe")));
+                    Assert.True(File.Exists(Path.Combine(winRustDir, "wintools.exe")));
+                    Assert.False(File.Exists(Path.Combine(winRustDir, "debloat.exe")));
+                    Assert.False(File.Exists(Path.Combine(winRustDir, "purge.exe")));
+                    Assert.False(File.Exists(winRustDir + ".installer.exe"));
+                    Assert.Equal("0.8.5", File.ReadAllText(Path.Combine(winRustDir, ".version")).Trim());
+                    Assert.Equal(embedded[0].Data, File.ReadAllBytes(Path.Combine(winRustDir, "rust-explorer.exe")));
+
+                    // Second pass with same version must skip re-downloading WinRust.exe
+                    await AppInstaller.InstallAllAsync(appsRoot, $"{server.BaseUrl}/apps.json", null, useBuiltInFallback: false);
+                    Assert.Equal(requestsAfterFirstRun + 1, server.RequestCount); // manifest only, no re-download
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, true);
+            }
+        }
+
+        private static byte[] CreateSyntheticWinRustPe((string Name, byte[] Data)[] payloads)
+        {
+            const ulong imageBase = 0x140000000UL;
+            const int peOffset = 0x80;
+            const int optOffset = peOffset + 24;
+            const int optSize = 0xF0;
+            const int secTableOffset = optOffset + optSize;
+            const int rdataRawOffset = 0x400;
+            const uint rdataVa = 0x1000;
+
+            using (var rdata = new MemoryStream())
+            {
+                var tableEntries = new List<(ulong NameVa, ulong NameLen, ulong DataVa, ulong DataLen)>();
+                foreach ((string name, byte[] data) in payloads)
+                {
+                    byte[] nameBytes = Encoding.ASCII.GetBytes(name);
+                    ulong nameVa = imageBase + rdataVa + (ulong)rdata.Position;
+                    rdata.Write(nameBytes, 0, nameBytes.Length);
+                    while ((rdata.Position & 7) != 0) rdata.WriteByte(0);
+
+                    ulong dataVa = imageBase + rdataVa + (ulong)rdata.Position;
+                    rdata.Write(data, 0, data.Length);
+                    while ((rdata.Position & 7) != 0) rdata.WriteByte(0);
+
+                    tableEntries.Add((nameVa, (ulong)nameBytes.Length, dataVa, (ulong)data.Length));
+                }
+
+                foreach (var entry in tableEntries)
+                {
+                    rdata.Write(BitConverter.GetBytes(entry.NameVa), 0, 8);
+                    rdata.Write(BitConverter.GetBytes(entry.NameLen), 0, 8);
+                    rdata.Write(BitConverter.GetBytes(entry.DataVa), 0, 8);
+                    rdata.Write(BitConverter.GetBytes(entry.DataLen), 0, 8);
+                }
+
+                byte[] rdataBytes = rdata.ToArray();
+                byte[] pe = new byte[rdataRawOffset + rdataBytes.Length];
+                pe[0] = (byte)'M';
+                pe[1] = (byte)'Z';
+                BitConverter.GetBytes(peOffset).CopyTo(pe, 0x3C);
+
+                pe[peOffset] = (byte)'P';
+                pe[peOffset + 1] = (byte)'E';
+                BitConverter.GetBytes((ushort)1).CopyTo(pe, peOffset + 6); // 1 section
+                BitConverter.GetBytes((ushort)optSize).CopyTo(pe, peOffset + 20);
+                BitConverter.GetBytes((ushort)0x20B).CopyTo(pe, optOffset); // PE32+
+                BitConverter.GetBytes(imageBase).CopyTo(pe, optOffset + 24);
+
+                Encoding.ASCII.GetBytes(".rdata").CopyTo(pe, secTableOffset);
+                BitConverter.GetBytes((uint)rdataBytes.Length).CopyTo(pe, secTableOffset + 8);
+                BitConverter.GetBytes(rdataVa).CopyTo(pe, secTableOffset + 12);
+                BitConverter.GetBytes((uint)rdataBytes.Length).CopyTo(pe, secTableOffset + 16);
+                BitConverter.GetBytes((uint)rdataRawOffset).CopyTo(pe, secTableOffset + 20);
+
+                Array.Copy(rdataBytes, 0, pe, rdataRawOffset, rdataBytes.Length);
+                return pe;
             }
         }
 

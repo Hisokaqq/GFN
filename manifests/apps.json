@@ -102,5 +102,13 @@
     "run": "false",
     "url": "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/qBittorrent.zip",
     "version": "1.0.0"
+  },
+  {
+    "name": "WinRust",
+    "fileExtension": "winrust",
+    "exeName": "rust-explorer.exe",
+    "run": "false",
+    "url": "https://github.com/Lemxy/WinRust/releases/download/v0.8.5/WinRust.exe",
+    "version": "0.8.5"
   }
 ]

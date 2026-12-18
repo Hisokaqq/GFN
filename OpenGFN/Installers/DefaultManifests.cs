@@ -25,7 +25,8 @@ namespace OpenGFN.Installers
             new AppEntry { Name = "Waterfox", FileExtension = "zip", ExeName = "waterfox.exe", Run = "false", Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/Waterfox.zip", Version = "1.0.2" },
             new AppEntry { Name = "Heroic Launcher", FileExtension = "exe", ExeName = "Heroic-Portable-x64.exe", Run = "false", Url = "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-Portable-x64.exe", Version = "2.22.4" },
             new AppEntry { Name = "Antigravity CLI", FileExtension = "exe", ExeName = "agy.exe", Run = "false", Url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/windows-x64/cli_windows_x64.exe", Version = "1.5.30" },
-            new AppEntry { Name = "qBittorrent", FileExtension = "zip", ExeName = "qbittorrent.exe", Run = "false", Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/qBittorrent.zip", Version = "1.0.0" }
+            new AppEntry { Name = "qBittorrent", FileExtension = "zip", ExeName = "qbittorrent.exe", Run = "false", Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/qBittorrent.zip", Version = "1.0.0" },
+            new AppEntry { Name = "WinRust", FileExtension = "winrust", ExeName = "rust-explorer.exe", Run = "false", Url = "https://github.com/Lemxy/WinRust/releases/download/v0.8.5/WinRust.exe", Version = "0.8.5" }
         };
 
         public static List<SilentAppEntry> GetDefaultSilentApps() => new List<SilentAppEntry>

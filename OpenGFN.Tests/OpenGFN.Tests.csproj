@@ -36,6 +36,7 @@
     <Compile Include="..\OpenGFN\Installers\AppManifest.cs" Link="Linked\AppManifest.cs" />
     <Compile Include="..\OpenGFN\Installers\DefaultManifests.cs" Link="Linked\DefaultManifests.cs" />
     <Compile Include="..\OpenGFN\Installers\AppInstaller.cs" Link="Linked\AppInstaller.cs" />
+    <Compile Include="..\OpenGFN\Installers\WinRustPayloadExtractor.cs" Link="Linked\WinRustPayloadExtractor.cs" />
     <Compile Include="..\OpenGFN\Installers\SilentAppInstaller.cs" Link="Linked\SilentAppInstaller.cs" />
     <Compile Include="..\OpenGFN\Installers\DotNetInstaller.cs" Link="Linked\DotNetInstaller.cs" />
     <Compile Include="..\OpenGFN\Persistence\ShortcutSync.cs" Link="Linked\ShortcutSync.cs" />

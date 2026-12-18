@@ -434,7 +434,8 @@ namespace OpenGFN.Core
             string workingDirectory = null,
             string arguments = null,
             string iconLocation = null,
-            string description = null)
+            string description = null,
+            int iconIndex = 0)
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return;
@@ -455,7 +456,7 @@ namespace OpenGFN.Core
                 link.SetArguments(arguments);
 
             if (!string.IsNullOrEmpty(iconLocation))
-                link.SetIconLocation(iconLocation, 0);
+                link.SetIconLocation(iconLocation, iconIndex);
 
             if (!string.IsNullOrEmpty(description))
                 link.SetDescription(description);

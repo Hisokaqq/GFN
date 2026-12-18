@@ -160,6 +160,51 @@ namespace OpenGFN.Installers
                         if (shouldRun)
                             SteamDetach.StartClean(new ProcessStartInfo { FileName = resolvedExe, WorkingDirectory = Path.GetDirectoryName(resolvedExe) });
                     }
+                    return;
+                }
+
+                if (ext == "winrust")
+                {
+                    string markerPath = Path.Combine(appDir, ".version");
+                    string primaryExe = Path.Combine(appDir, string.IsNullOrWhiteSpace(app.ExeName) ? "rust-explorer.exe" : app.ExeName);
+
+                    if (!Directory.Exists(appDir) || !File.Exists(primaryExe) || NeedsUpdate(markerPath, versionKey))
+                    {
+                        Logger.Info($"Installing/updating {app.Name} portable apps ({versionKey})...");
+                        if (Directory.Exists(appDir))
+                            SafeDeleteDirectory(appDir);
+
+                        string installerPath = appDir + ".installer.exe";
+                        (_, long bytes) = await DownloadAndSwapAsync(app.Url, installerPath);
+                        downloadedBytes = bytes;
+                        note = "downloaded+extracted";
+                        try
+                        {
+                            int extracted = WinRustPayloadExtractor.ExtractPortableApps(installerPath, appDir);
+                            File.WriteAllText(markerPath, versionKey);
+                            Logger.Info($"Installed {app.Name} ({extracted} non-admin portable binaries) in {BootProfiler.FormatDuration(sw.Elapsed)} ({BootProfiler.FormatSizeWithGb(downloadedBytes)}).");
+                        }
+                        finally
+                        {
+                            try { if (File.Exists(installerPath)) File.Delete(installerPath); } catch { }
+                        }
+                    }
+                    else
+                    {
+                        Logger.Info($"{app.Name} is up to date.");
+                    }
+
+                    foreach (WinRustShortcutSpec spec in WinRustPayloadExtractor.DesktopShortcuts)
+                    {
+                        string targetExe = Path.Combine(appDir, spec.ExeName);
+                        if (!File.Exists(targetExe))
+                            continue;
+                        string specShortcutPath = Path.Combine(desktopDir, $"{spec.Name}.lnk");
+                        EnsureShortcut(specShortcutPath, targetExe, appDir, spec.Arguments, spec.IconIndex);
+                    }
+
+                    if (shouldRun && File.Exists(primaryExe))
+                        SteamDetach.StartClean(new ProcessStartInfo { FileName = primaryExe, WorkingDirectory = appDir });
                 }
             }
             catch (Exception ex)
@@ -236,7 +281,12 @@ namespace OpenGFN.Installers
             return !string.Equals(current, targetVersion, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static void EnsureShortcut(string shortcutPath, string targetPath, string workingDir)
+        private static void EnsureShortcut(
+            string shortcutPath,
+            string targetPath,
+            string workingDir,
+            string arguments = null,
+            int iconIndex = 0)
         {
             if (!File.Exists(targetPath))
                 return;
@@ -255,7 +305,7 @@ namespace OpenGFN.Installers
             }
 
             if (needsCreate)
-                NativeMethods.CreateShortcut(shortcutPath, targetPath, workingDir, iconLocation: targetPath);
+                NativeMethods.CreateShortcut(shortcutPath, targetPath, workingDir, arguments: arguments, iconLocation: targetPath, iconIndex: iconIndex);
         }
 
         private static void SafeDeleteDirectory(string path)
