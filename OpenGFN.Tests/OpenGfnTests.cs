@@ -626,14 +626,15 @@ namespace OpenGFN.Tests
                 Assert.All(DefaultManifests.GetDefaultDesktopApps(), a => Assert.DoesNotContain("salsanowfiles.work", a.Url, StringComparison.OrdinalIgnoreCase));
             }
 
-            // 2. Silent apps (Powershell 7)
+            // 2. Silent apps (Powershell 7 + Aria2)
             string silentPath = Path.Combine(repoRoot, "manifests", "silent-apps.json");
             using (FileStream fs = File.OpenRead(silentPath))
             {
                 var silent = (List<SilentAppEntry>)new DataContractJsonSerializer(typeof(List<SilentAppEntry>)).ReadObject(fs);
-                Assert.Single(silent);
-                Assert.Single(DefaultManifests.GetDefaultSilentApps());
+                Assert.Equal(2, silent.Count);
+                Assert.Equal(2, DefaultManifests.GetDefaultSilentApps().Count);
                 Assert.Contains(silent, s => s.Name == "Powershell" && s.FileName == "pwsh");
+                Assert.Contains(silent, s => s.Name == "Aria2" && s.FileName == "aria2c" && s.Archive == "true");
                 Assert.All(silent, s => Assert.DoesNotContain("salsanowfiles.work", s.Url, StringComparison.OrdinalIgnoreCase));
             }
 
@@ -2664,6 +2665,81 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
 
                 Array.Copy(rdataBytes, 0, pe, rdataRawOffset, rdataBytes.Length);
                 return pe;
+            }
+        }
+
+        [Fact]
+        public async Task SilentAppInstaller_InstallsAndConfiguresAria2_FlattensZip_CreatesShimAndConfig_AndAddsToPath()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "OpenGFN_Aria2Test_" + Guid.NewGuid().ToString("N"));
+            string fakeHome = Path.Combine(tempRoot, "UserHome");
+            string prevPath = Environment.GetEnvironmentVariable("PATH");
+            string prevAria2Root = Environment.GetEnvironmentVariable("ARIA2_ROOT");
+            try
+            {
+                string baseDir = Path.Combine(tempRoot, "GFNUnchained");
+                Directory.CreateDirectory(baseDir);
+                Directory.CreateDirectory(fakeHome);
+
+                // Mimic official release archive layout: aria2-1.37.0-win-64bit-build1/aria2c.exe
+                byte[] nestedZip = CreateZipWithFile("aria2-1.37.0-win-64bit-build1/aria2c.exe", "fake-aria2c-binary");
+                var routes = new Dictionary<string, byte[]>
+                {
+                    ["/aria2.zip"] = nestedZip
+                };
+
+                using (var server = new MiniHttpServer(routes))
+                {
+                    string manifestJson = $@"[
+                      {{
+                        ""name"": ""Aria2"",
+                        ""fileExtension"": ""exe"",
+                        ""fileName"": ""aria2c"",
+                        ""archive"": ""true"",
+                        ""run"": ""false"",
+                        ""url"": ""{server.BaseUrl}/aria2.zip"",
+                        ""version"": ""1.37.0""
+                      }}
+                    ]";
+                    routes["/silent-apps.json"] = Encoding.UTF8.GetBytes(manifestJson);
+
+                    await SilentAppInstaller.InstallAndConfigureAsync(baseDir, $"{server.BaseUrl}/silent-apps.json");
+                    SilentAppInstaller.ConfigureAria2(baseDir, fakeHome);
+
+                    string aria2Dir = Path.Combine(baseDir, "SilentApps", "Aria2");
+                    string aria2Exe = Path.Combine(aria2Dir, "aria2c.exe");
+                    string aria2Shim = Path.Combine(aria2Dir, "aria2.cmd");
+                    string nestedDir = Path.Combine(aria2Dir, "aria2-1.37.0-win-64bit-build1");
+
+                    Assert.True(File.Exists(aria2Exe));
+                    Assert.Equal("fake-aria2c-binary", File.ReadAllText(aria2Exe));
+                    Assert.False(Directory.Exists(nestedDir));
+                    Assert.True(File.Exists(aria2Shim));
+                    Assert.Contains("aria2c.exe", File.ReadAllText(aria2Shim));
+
+                    Assert.Equal(aria2Dir, Environment.GetEnvironmentVariable("ARIA2_ROOT"));
+                    Assert.Contains(aria2Dir, Environment.GetEnvironmentVariable("PATH") ?? string.Empty);
+
+                    string persistentConf = Path.Combine(baseDir, "aria2.conf");
+                    string userConf = Path.Combine(fakeHome, ".aria2", "aria2.conf");
+                    Assert.True(File.Exists(persistentConf));
+                    Assert.True(File.Exists(userConf));
+                    string confText = File.ReadAllText(userConf);
+                    Assert.Contains("max-connection-per-server=16", confText);
+                    Assert.Contains("file-allocation=none", confText);
+
+                    // User customizations in I:\Apps\GFNUnchained\aria2.conf are preserved and re-synced
+                    File.AppendAllText(persistentConf, "max-overall-download-limit=50M\n");
+                    SilentAppInstaller.ConfigureAria2(baseDir, fakeHome);
+                    Assert.Contains("max-overall-download-limit=50M", File.ReadAllText(userConf));
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("PATH", prevPath);
+                Environment.SetEnvironmentVariable("ARIA2_ROOT", prevAria2Root);
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, true);
             }
         }
 

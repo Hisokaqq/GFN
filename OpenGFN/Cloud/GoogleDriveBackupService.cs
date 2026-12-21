@@ -131,7 +131,7 @@ namespace OpenGFN.Cloud
             if (string.IsNullOrWhiteSpace(baseDirectory) || !Directory.Exists(baseDirectory))
                 return results;
 
-            string[] rootConfigFiles = { "settings.json", "custom-apps.json", "StartupBatch.bat" };
+            string[] rootConfigFiles = { "settings.json", "custom-apps.json", "StartupBatch.bat", "aria2.conf" };
             foreach (string fileName in rootConfigFiles)
             {
                 string full = Path.Combine(baseDirectory, fileName);

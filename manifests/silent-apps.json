@@ -7,5 +7,14 @@
     "run": "false",
     "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip",
     "version": "7.4.6"
+  },
+  {
+    "name": "Aria2",
+    "fileExtension": "exe",
+    "fileName": "aria2c",
+    "archive": "true",
+    "run": "false",
+    "url": "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip",
+    "version": "1.37.0"
   }
 ]

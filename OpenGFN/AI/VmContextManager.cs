@@ -51,6 +51,10 @@ namespace OpenGFN.AI
             if (!string.IsNullOrEmpty(pwsh))
                 apps["PowerShell 7 (pwsh)"] = pwsh;
 
+            string aria2 = Path.Combine(baseDirectory, "SilentApps", "Aria2", "aria2c.exe");
+            if (File.Exists(aria2))
+                apps["aria2 (aria2c)"] = aria2;
+
             string agy = GeminiPersistenceManager.FindAntigravityCliExe(baseDirectory);
             if (!string.IsNullOrEmpty(agy))
                 apps["Antigravity CLI (agy)"] = agy;

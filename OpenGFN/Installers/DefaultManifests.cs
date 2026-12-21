@@ -31,7 +31,8 @@ namespace OpenGFN.Installers
 
         public static List<SilentAppEntry> GetDefaultSilentApps() => new List<SilentAppEntry>
         {
-            new SilentAppEntry { Name = "Powershell", FileExtension = "exe", FileName = "pwsh", Archive = "true", Run = "false", Url = "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip", Version = "7.4.6" }
+            new SilentAppEntry { Name = "Powershell", FileExtension = "exe", FileName = "pwsh", Archive = "true", Run = "false", Url = "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip", Version = "7.4.6" },
+            new SilentAppEntry { Name = "Aria2", FileExtension = "exe", FileName = "aria2c", Archive = "true", Run = "false", Url = "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip", Version = "1.37.0" }
         };
 
         public static List<DesktopShellEntry> GetDefaultDesktopShells() => new List<DesktopShellEntry>

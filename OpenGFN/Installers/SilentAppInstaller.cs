@@ -40,6 +40,8 @@ namespace OpenGFN.Installers
 
             await Task.WhenAll(apps.Select(app => InstallSingleSilentAsync(app, silentDir)));
 
+            ConfigureAria2(baseDirectory);
+
             Logger.Success("Silent background tools configured.");
         }
 
@@ -50,11 +52,13 @@ namespace OpenGFN.Installers
                 "Microsoft",
                 "dotnet");
             string powershellRoot = Path.Combine(baseDirectory, "SilentApps", "Powershell");
+            string aria2Root = Path.Combine(baseDirectory, "SilentApps", "Aria2");
             string portableAppsRoot = Path.Combine(baseDirectory, "PortableApps");
             string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
             Environment.SetEnvironmentVariable("DOTNET_ROOT", dotnetRoot);
             Environment.SetEnvironmentVariable("POWERSHELL_ROOT", powershellRoot);
+            Environment.SetEnvironmentVariable("ARIA2_ROOT", aria2Root);
             if (!string.IsNullOrWhiteSpace(userProfile) && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HOME")))
                 Environment.SetEnvironmentVariable("HOME", userProfile);
 
@@ -64,6 +68,7 @@ namespace OpenGFN.Installers
             string currentPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
             currentPath = AddPathIfMissing(currentPath, dotnetRoot);
             currentPath = AddPathIfMissing(currentPath, powershellRoot);
+            currentPath = AddPathIfMissing(currentPath, aria2Root);
             currentPath = AddPathIfMissing(currentPath, portableAppsRoot);
             Environment.SetEnvironmentVariable("PATH", currentPath);
 
@@ -79,6 +84,7 @@ namespace OpenGFN.Installers
                         bool registryChanged = false;
                         registryChanged |= SetRegistryStringIfChanged(envKey, "DOTNET_ROOT", dotnetRoot, RegistryValueKind.String);
                         registryChanged |= SetRegistryStringIfChanged(envKey, "POWERSHELL_ROOT", powershellRoot, RegistryValueKind.String);
+                        registryChanged |= SetRegistryStringIfChanged(envKey, "ARIA2_ROOT", aria2Root, RegistryValueKind.String);
                         if (!string.IsNullOrWhiteSpace(userProfile) && envKey.GetValue("HOME") == null)
                         {
                             envKey.SetValue("HOME", userProfile, RegistryValueKind.String);
@@ -89,6 +95,7 @@ namespace OpenGFN.Installers
                         string updatedUserPath = existingUserPath;
                         updatedUserPath = AddPathIfMissing(updatedUserPath, dotnetRoot);
                         updatedUserPath = AddPathIfMissing(updatedUserPath, powershellRoot);
+                        updatedUserPath = AddPathIfMissing(updatedUserPath, aria2Root);
                         updatedUserPath = AddPathIfMissing(updatedUserPath, portableAppsRoot);
 
                         if (!string.Equals(existingUserPath, updatedUserPath, StringComparison.Ordinal))
@@ -173,11 +180,17 @@ namespace OpenGFN.Installers
                         note = "downloaded+extracted";
                         ZipFile.ExtractToDirectory(zipPath, appDir);
                         File.Delete(zipPath);
+                        string expectedBinary = !string.IsNullOrWhiteSpace(app.FileName) && !string.IsNullOrWhiteSpace(app.FileExtension)
+                            ? $"{app.FileName}.{app.FileExtension}"
+                            : null;
+                        FlattenNestedToolDirectory(appDir, expectedBinary);
                         File.WriteAllText(marker, versionKey);
                         Logger.Info($"Installed silent package {app.Name} in {BootProfiler.FormatDuration(sw.Elapsed)} ({BootProfiler.FormatSizeWithGb(downloadedBytes)}).");
                     }
 
                     string exePath = Path.Combine(appDir, $"{app.FileName}.{app.FileExtension}");
+                    if (!File.Exists(exePath))
+                        FlattenNestedToolDirectory(appDir, $"{app.FileName}.{app.FileExtension}");
                     if (shouldRun && File.Exists(exePath) && RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                     {
                         SteamDetach.StartClean(new ProcessStartInfo { FileName = exePath, WorkingDirectory = appDir });
@@ -215,6 +228,123 @@ namespace OpenGFN.Installers
                 BootProfiler.RecordItem($"Silent: {app.Name}", sw.Elapsed, downloadedBytes, note);
             }
         }
+
+        public static void FlattenNestedToolDirectory(string appDir, string expectedFileName)
+        {
+            if (string.IsNullOrWhiteSpace(appDir) || string.IsNullOrWhiteSpace(expectedFileName) || !Directory.Exists(appDir))
+                return;
+
+            string rootTarget = Path.Combine(appDir, expectedFileName);
+            if (File.Exists(rootTarget))
+                return;
+
+            string nested = Directory.GetFiles(appDir, expectedFileName, SearchOption.AllDirectories).FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(nested))
+                return;
+
+            string sourceDir = Path.GetDirectoryName(nested);
+            if (string.IsNullOrWhiteSpace(sourceDir) ||
+                string.Equals(Path.GetFullPath(sourceDir).TrimEnd('\\', '/'), Path.GetFullPath(appDir).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            foreach (string file in Directory.GetFiles(sourceDir))
+            {
+                string dest = Path.Combine(appDir, Path.GetFileName(file));
+                if (File.Exists(dest))
+                    File.Delete(dest);
+                File.Move(file, dest);
+            }
+
+            foreach (string dir in Directory.GetDirectories(sourceDir))
+            {
+                string dest = Path.Combine(appDir, Path.GetFileName(dir));
+                if (!Directory.Exists(dest))
+                    Directory.Move(dir, dest);
+            }
+
+            string cleanup = sourceDir;
+            string normalizedRoot = Path.GetFullPath(appDir).TrimEnd('\\', '/');
+            while (!string.IsNullOrWhiteSpace(cleanup) &&
+                   !string.Equals(Path.GetFullPath(cleanup).TrimEnd('\\', '/'), normalizedRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Directory.Exists(cleanup) || Directory.EnumerateFileSystemEntries(cleanup).Any())
+                    break;
+                try { Directory.Delete(cleanup, false); } catch { break; }
+                cleanup = Path.GetDirectoryName(cleanup);
+            }
+        }
+
+        public static void ConfigureAria2(string baseDirectory, string userHomeOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(baseDirectory))
+                return;
+
+            try
+            {
+                string aria2Dir = Path.Combine(baseDirectory, "SilentApps", "Aria2");
+                if (Directory.Exists(aria2Dir))
+                {
+                    FlattenNestedToolDirectory(aria2Dir, "aria2c.exe");
+
+                    string aria2Exe = Path.Combine(aria2Dir, "aria2c.exe");
+                    if (File.Exists(aria2Exe))
+                    {
+                        // Create an `aria2.cmd` shim alongside `aria2c.exe` so both `aria2` and `aria2c`
+                        // work seamlessly from cmd.exe and PowerShell (pwsh).
+                        string shimPath = Path.Combine(aria2Dir, "aria2.cmd");
+                        const string shimContent = "@echo off\r\n\"%~dp0aria2c.exe\" %*\r\n";
+                        if (!File.Exists(shimPath) || !string.Equals(File.ReadAllText(shimPath), shimContent, StringComparison.Ordinal))
+                            File.WriteAllText(shimPath, shimContent, Encoding.ASCII);
+                    }
+                }
+
+                // Persist user-editable aria2.conf in baseDirectory (I:\Apps\GFNUnchained\aria2.conf)
+                // and sync it to %USERPROFILE%\.aria2\aria2.conf on every boot so aria2c loads it automatically.
+                string persistentConf = Path.Combine(baseDirectory, "aria2.conf");
+                if (!File.Exists(persistentConf))
+                {
+                    Directory.CreateDirectory(baseDirectory);
+                    File.WriteAllText(persistentConf, DefaultAria2Config, new UTF8Encoding(false));
+                }
+
+                string userHome = !string.IsNullOrWhiteSpace(userHomeOverride)
+                    ? userHomeOverride
+                    : (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                        ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                        : null);
+                if (!string.IsNullOrWhiteSpace(userHome))
+                {
+                    string userAria2Dir = Path.Combine(userHome, ".aria2");
+                    Directory.CreateDirectory(userAria2Dir);
+                    string userConf = Path.Combine(userAria2Dir, "aria2.conf");
+                    File.Copy(persistentConf, userConf, overwrite: true);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not configure aria2 defaults: {ex.Message}");
+            }
+        }
+
+        private const string DefaultAria2Config =
+            "# GFN Unchained default aria2 configuration\n" +
+            "# Persisted in I:\\Apps\\GFNUnchained\\aria2.conf and synced to %USERPROFILE%\\.aria2\\aria2.conf on boot.\n" +
+            "continue=true\n" +
+            "max-concurrent-downloads=5\n" +
+            "max-connection-per-server=16\n" +
+            "split=16\n" +
+            "min-split-size=1M\n" +
+            "file-allocation=none\n" +
+            "auto-file-renaming=true\n" +
+            "allow-overwrite=false\n" +
+            "enable-dht=true\n" +
+            "bt-enable-lpd=false\n" +
+            "follow-torrent=true\n" +
+            "seed-time=0\n" +
+            "console-log-level=notice\n" +
+            "summary-interval=5\n" +
+            "enable-color=true\n" +
+            "human-readable=true\n";
 
         private static void CleanupObsoleteEntries(string silentDir, List<SilentAppEntry> apps)
         {
