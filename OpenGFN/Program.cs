@@ -336,9 +336,18 @@ namespace OpenGFN
                     await DesktopManager.ApplyWallpaperAsync(baseDir, cts.Token);
                 });
 
-                // 8. Run user StartupBatch.bat, optional Local AI auto-start, and Jump Into Action target
+                // 8. Clean up retired models on I:\, run user StartupBatch.bat, optional Local AI auto-start, and Jump Into Action target
                 await BootProfiler.TimeStageAsync("Startup Batch & Auto-Launch", async () =>
                 {
+                    try
+                    {
+                        string keepModel = LocalAiManager.ResolveModelPath(baseDir, Settings.Current.LocalAiModelPath, Settings.Current.LocalAiModelUrl);
+                        string keepMmproj = LocalAiManager.ResolveMmprojPath(baseDir, Settings.Current.LocalAiModelPath, Settings.Current.LocalAiModelUrl, Settings.Current.LocalAiMmprojUrl);
+                        string keepMtp = LocalAiManager.ResolveMtpPath(baseDir, Settings.Current.LocalAiModelPath, Settings.Current.LocalAiModelUrl, Settings.Current.LocalAiMtpUrl);
+                        LocalAiManager.CleanupOldUnusedModels(baseDir, keepModel, keepMmproj, keepMtp);
+                    }
+                    catch { }
+
                     if (LocalAiManager.ShouldAutoStartOnBoot(baseDir, Settings.Current))
                     {
                         try

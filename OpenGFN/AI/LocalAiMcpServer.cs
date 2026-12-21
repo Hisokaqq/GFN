@@ -663,7 +663,7 @@ namespace OpenGFN.AI
 
                 tools.Add(ToolSchema(
                     "vision_inspect",
-                    "Tier 2 Visual Fallback (Icons/Graphics): capture a window or full screen and inspect it using the live multimodal Qwen4 / Qwen3.8 model on llama-server to locate icons, graphics, and clickable (x, y) coordinates.",
+                    "Tier 2 Visual Fallback (Icons/Graphics): capture a window or full screen and inspect it using the live multimodal Qwen4-35B-A3B model on llama-server to locate icons, graphics, and clickable (x, y) coordinates.",
                     new Dictionary<string, object>
                     {
                         ["prompt"] = Prop("string", "What to look for or locate on screen."),

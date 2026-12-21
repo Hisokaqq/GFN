@@ -23,7 +23,7 @@ namespace OpenGFN.Core
         };
 
         [DataMember(Name = "settingsSchemaVersion")]
-        public int SettingsSchemaVersion { get; set; } = 9;
+        public int SettingsSchemaVersion { get; set; } = 10;
 
         [DataMember(Name = "runStartupBatch")]
         public bool RunStartupBatch { get; set; } = false;
@@ -144,6 +144,9 @@ namespace OpenGFN.Core
         [DataMember(Name = "localAiMmprojUrl")]
         public string LocalAiMmprojUrl { get; set; } = LocalAiManager.DefaultMmprojUrl;
 
+        [DataMember(Name = "localAiMtpUrl")]
+        public string LocalAiMtpUrl { get; set; } = LocalAiManager.DefaultMtpUrl;
+
         [DataMember(Name = "localAiModelPath")]
         public string LocalAiModelPath { get; set; } = string.Empty;
 
@@ -187,6 +190,7 @@ namespace OpenGFN.Core
             LocalAiModelProfile = LocalAiManager.FastModelProfileId;
             LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
             LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
+            LocalAiMtpUrl = LocalAiManager.DefaultMtpUrl;
             LocalAiModelPath = string.Empty;
             LocalAiSystemPrompt = LocalAiManager.DefaultSystemPrompt;
         }
@@ -298,27 +302,61 @@ namespace OpenGFN.Core
                     loaded.LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
                 }
 
-                // Upgrade Qwen3.5 presets to Qwen4-35B-A3B (Fast) & Huihui-Qwen3.8-Flash-Next 125B (Heavy)
-                if (string.IsNullOrWhiteSpace(loaded.LocalAiModelPath))
+                // Upgrade Qwen3.5 presets to Qwen4-35B-A3B
+                if (string.IsNullOrWhiteSpace(loaded.LocalAiModelPath) &&
+                    (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl) ||
+                     LocalAiManager.IsLegacyDefaultModelUrl(loaded.LocalAiModelUrl) ||
+                     LocalAiManager.IsLegacyHeavyModelUrl(loaded.LocalAiModelUrl) ||
+                     string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyFastProfileId, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyHeavyProfileId, StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (LocalAiManager.IsLegacyHeavyModelUrl(loaded.LocalAiModelUrl) ||
-                        string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyHeavyProfileId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        loaded.LocalAiModelProfile = LocalAiManager.HeavyModelProfileId;
-                        loaded.LocalAiModelUrl = LocalAiManager.HeavyModelUrl;
-                        loaded.LocalAiMmprojUrl = LocalAiManager.HeavyMmprojUrl;
-                    }
-                    else if (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl) ||
-                             LocalAiManager.IsLegacyDefaultModelUrl(loaded.LocalAiModelUrl) ||
-                             string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyFastProfileId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        loaded.LocalAiModelProfile = LocalAiManager.FastModelProfileId;
-                        loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
-                        loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
-                    }
+                    loaded.LocalAiModelProfile = LocalAiManager.FastModelProfileId;
+                    loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
+                    loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
                 }
 
                 loaded.SettingsSchemaVersion = 9;
+                changed = true;
+            }
+
+            if (loaded.SettingsSchemaVersion < 10)
+            {
+                // Upgrade llama.cpp CUDA engine (b13171 / b13269 -> b13584)
+                if (string.IsNullOrWhiteSpace(loaded.LocalAiLlamaCppUrl) ||
+                    LocalAiManager.IsLegacyLlamaCppUrl(loaded.LocalAiLlamaCppUrl))
+                {
+                    loaded.LocalAiLlamaCppUrl = LocalAiManager.DefaultLlamaCppCudaUrl;
+                }
+
+                if (loaded.LocalAiCudaRuntimeUrl == null ||
+                    LocalAiManager.IsLegacyCudaRuntimeUrl(loaded.LocalAiCudaRuntimeUrl))
+                {
+                    loaded.LocalAiCudaRuntimeUrl = LocalAiManager.DefaultCudaRuntimeUrl;
+                }
+
+                // Replace previous dual models (Huihui Qwen4 Q8_0 + Heavy Qwen3.8-Flash-Next 125B) with single unrestricted DealignAI Qwen4-35B-A3B Q6_K + MTP + Vision
+                if (string.IsNullOrWhiteSpace(loaded.LocalAiModelPath) &&
+                    (string.IsNullOrWhiteSpace(loaded.LocalAiModelUrl) ||
+                     LocalAiManager.IsLegacyDefaultModelUrl(loaded.LocalAiModelUrl) ||
+                     LocalAiManager.IsLegacyHeavyModelUrl(loaded.LocalAiModelUrl) ||
+                     string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyFastQwen4ProfileId, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyHeavyQwen38ProfileId, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyHeavyProfileId, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(loaded.LocalAiModelProfile?.Trim(), LocalAiManager.LegacyFastProfileId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    loaded.LocalAiModelProfile = LocalAiManager.FastModelProfileId;
+                    loaded.LocalAiModelUrl = LocalAiManager.DefaultModelUrl;
+                    loaded.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
+                    loaded.LocalAiMtpUrl = LocalAiManager.DefaultMtpUrl;
+                }
+
+                // Upgrade default 64K context window to 128K (131072) for DealignAI Qwen4 Q6_K (20 KiB/tok KV)
+                if (loaded.LocalAiContextSize == 65536)
+                {
+                    loaded.LocalAiContextSize = LocalAiManager.DefaultContextSize;
+                }
+
+                loaded.SettingsSchemaVersion = 10;
                 changed = true;
             }
 
@@ -392,6 +430,9 @@ namespace OpenGFN.Core
 
             if (loaded.LocalAiMmprojUrl == null)
             { loaded.LocalAiMmprojUrl = LocalAiManager.GetDefaultMmprojUrlForProfile(normalizedProfile); changed = true; }
+
+            if (loaded.LocalAiMtpUrl == null)
+            { loaded.LocalAiMtpUrl = LocalAiManager.GetDefaultMtpUrlForProfile(normalizedProfile); changed = true; }
 
             if (loaded.LocalAiModelPath == null)
             { loaded.LocalAiModelPath = string.Empty; changed = true; }

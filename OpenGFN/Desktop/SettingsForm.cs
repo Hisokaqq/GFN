@@ -75,7 +75,7 @@ namespace OpenGFN.Desktop
         private Label _lblGeminiStatus;
         private Label _lblGeminiJunctionStatus;
 
-        // Local AI Runner (Dual Unrestricted Qwen4-35B-A3B / Qwen3.8-Flash-Next 125B • Thinking + Vision / Cherry Studio + Desktop MCP)
+        // Local AI Runner (Unrestricted DealignAI Qwen4-35B-A3B Q6_K • 128K • MTP + Vision / Cherry Studio + Desktop MCP)
         private Label _lblLocalAiStatus;
         private Label _lblLocalAiPortBadge;
         private Label _lblLocalAiProgress;
@@ -90,7 +90,6 @@ namespace OpenGFN.Desktop
         private CheckBox _chkLocalAiDesktopControl;
         private ComboBox _cmbLocalAiConfirmMode;
         private Label _lblLocalAiEmergencyHint;
-        private ComboBox _cmbLocalAiModelProfile;
         private Label _lblLocalAiFitBadge;
         private TextBox _txtLocalAiPort;
         private TextBox _txtLocalAiMcpPort;
@@ -2137,7 +2136,7 @@ namespace OpenGFN.Desktop
         {
             var page = new Panel();
 
-            var lblHeader = CreateSectionLabel("Local AI (Qwen4 / Qwen3.8 Unrestricted  •  Fast 35B / Heavy 125B  •  Thinking + Vision + MCP)", new Point(18, 4));
+            var lblHeader = CreateSectionLabel("Local AI (DealignAI Qwen4-35B-A3B Uncensored  •  Q6_K 128K  •  MTP + Vision)", new Point(18, 4));
 
             // --- Card 1: Status, Download Progress, Lifecycle & Automation Controls (548 x 156) ---
             var statusCard = CreateMetricCard(new Point(18, 26), new Size(548, 156));
@@ -2292,75 +2291,44 @@ namespace OpenGFN.Desktop
                 lblConfirmMode, _cmbLocalAiConfirmMode, _lblLocalAiEmergencyHint
             });
 
-            // --- Card 2: Model Profile & Runtime Configuration (548 x 176) ---
-            var configCard = CreateMetricCard(new Point(18, 186), new Size(548, 176));
+            // --- Card 2: Model & Runtime Configuration (548 x 154) ---
+            var configCard = CreateMetricCard(new Point(18, 186), new Size(548, 154));
 
             var lblConfigTitle = new Label
             {
-                Text = "MODEL PROFILE (ONE ACTIVE AT A TIME  •  THINKING + VISION IN CHERRY STUDIO)",
+                Text = "MODEL & RUNTIME CONFIGURATION (DEALIGNAI QWEN4-35B-A3B Q6_K  •  128K + MTP + VISION)",
                 Location = new Point(12, 5),
                 Size = new Size(524, 15),
                 Font = new Font("Segoe UI", 7.6f, FontStyle.Bold),
                 ForeColor = Emerald
             };
 
-            var lblProfile = new Label
-            {
-                Text = "Profile:",
-                Location = new Point(12, 26),
-                AutoSize = true,
-                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
-                ForeColor = Color.WhiteSmoke
-            };
-
-            _cmbLocalAiModelProfile = new ComboBox
-            {
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(62, 22),
-                Width = 474,
-                BackColor = InputBg,
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 8.1f)
-            };
-            _cmbLocalAiModelProfile.Items.AddRange(new object[]
-            {
-                "Fast / Daily — Qwen4-35B-A3B Q8_0 (56 GB • VRAM+PLE • MTP Fast)",
-                "Heavy / Smart — Qwen3.8-Flash-Next 125B-A6B (87 GB • VRAM+RAM+PLE)"
-            });
-            _cmbLocalAiModelProfile.SelectedIndex = LocalAiManager.IsHeavyProfile(Settings.Current.LocalAiModelProfile) ? 1 : 0;
-            _cmbLocalAiModelProfile.SelectedIndexChanged += (s, e) =>
-            {
-                if (_suppressLocalAiEvents) return;
-                HandleLocalAiProfileChanged();
-            };
-
             var lblPort = new Label
             {
                 Text = "API:",
-                Location = new Point(12, 54),
+                Location = new Point(12, 29),
                 AutoSize = true,
                 Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiPort = CreateTextBox(Settings.Current.LocalAiPort.ToString(CultureInfo.InvariantCulture), new Point(42, 51), 52);
+            _txtLocalAiPort = CreateTextBox(Settings.Current.LocalAiPort.ToString(CultureInfo.InvariantCulture), new Point(42, 26), 52);
             _txtLocalAiPort.TextChanged += (s, e) => UpdateLocalAiBadgesFromInputs();
 
             var lblMcpPort = new Label
             {
                 Text = "MCP:",
-                Location = new Point(102, 54),
+                Location = new Point(102, 29),
                 AutoSize = true,
                 Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiMcpPort = CreateTextBox(Settings.Current.LocalAiMcpPort.ToString(CultureInfo.InvariantCulture), new Point(138, 51), 52);
+            _txtLocalAiMcpPort = CreateTextBox(Settings.Current.LocalAiMcpPort.ToString(CultureInfo.InvariantCulture), new Point(138, 26), 52);
             _txtLocalAiMcpPort.TextChanged += (s, e) => UpdateLocalAiBadgesFromInputs();
 
             var lblCtx = new Label
             {
                 Text = "Ctx (-c):",
-                Location = new Point(198, 54),
+                Location = new Point(198, 29),
                 AutoSize = true,
                 Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
@@ -2368,7 +2336,7 @@ namespace OpenGFN.Desktop
             _cmbLocalAiContext = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDown,
-                Location = new Point(250, 50),
+                Location = new Point(250, 25),
                 Width = 86,
                 BackColor = InputBg,
                 ForeColor = Color.White,
@@ -2381,17 +2349,17 @@ namespace OpenGFN.Desktop
             var lblNgl = new Label
             {
                 Text = "GPU (-ngl):",
-                Location = new Point(344, 54),
+                Location = new Point(344, 29),
                 AutoSize = true,
                 Font = new Font("Segoe UI", 8.2f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiGpuLayers = CreateTextBox(Settings.Current.LocalAiGpuLayers.ToString(CultureInfo.InvariantCulture), new Point(414, 51), 46);
+            _txtLocalAiGpuLayers = CreateTextBox(Settings.Current.LocalAiGpuLayers.ToString(CultureInfo.InvariantCulture), new Point(414, 26), 46);
 
             _lblLocalAiFitBadge = new Label
             {
                 Text = FormatLocalAiRuntimeBadge(Settings.Current),
-                Location = new Point(464, 54),
+                Location = new Point(464, 29),
                 Size = new Size(72, 16),
                 Font = new Font("Consolas", 8.0f, FontStyle.Bold),
                 ForeColor = Emerald,
@@ -2401,25 +2369,25 @@ namespace OpenGFN.Desktop
 
             var lblModelUrl = new Label
             {
-                Text = "GGUF Download URL (auto-filled by profile — editable for custom GGUF):",
-                Location = new Point(12, 79),
+                Text = "GGUF Download URL (default DealignAI Qwen4-35B-A3B Q6_K — editable for custom GGUF):",
+                Location = new Point(12, 54),
                 Size = new Size(524, 15),
                 Font = new Font("Segoe UI", 7.9f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiModelUrl = CreateTextBox(Settings.Current.LocalAiModelUrl, new Point(12, 95), 524);
+            _txtLocalAiModelUrl = CreateTextBox(Settings.Current.LocalAiModelUrl, new Point(12, 70), 524);
 
             var lblModelPath = new Label
             {
                 Text = "Local GGUF File Path Override (optional — leave blank to use LocalAI\\models\\):",
-                Location = new Point(12, 122),
+                Location = new Point(12, 97),
                 Size = new Size(524, 15),
                 Font = new Font("Segoe UI", 7.9f),
                 ForeColor = TextMuted
             };
-            _txtLocalAiModelPath = CreateTextBox(Settings.Current.LocalAiModelPath, new Point(12, 139), 440);
+            _txtLocalAiModelPath = CreateTextBox(Settings.Current.LocalAiModelPath, new Point(12, 114), 440);
 
-            var btnBrowseGguf = CreateCardButton("Browse...", new Point(460, 136), new Size(76, 26));
+            var btnBrowseGguf = CreateCardButton("Browse...", new Point(460, 111), new Size(76, 26));
             btnBrowseGguf.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             btnBrowseGguf.Click += (s, e) =>
             {
@@ -2443,15 +2411,14 @@ namespace OpenGFN.Desktop
             configCard.Controls.AddRange(new Control[]
             {
                 lblConfigTitle,
-                lblProfile, _cmbLocalAiModelProfile,
                 lblPort, _txtLocalAiPort, lblMcpPort, _txtLocalAiMcpPort,
                 lblCtx, _cmbLocalAiContext, lblNgl, _txtLocalAiGpuLayers, _lblLocalAiFitBadge,
                 lblModelUrl, _txtLocalAiModelUrl,
                 lblModelPath, _txtLocalAiModelPath, btnBrowseGguf
             });
 
-            // --- Card 3: Unrestricted System Prompt (548 x 116) ---
-            var promptCard = CreateMetricCard(new Point(18, 368), new Size(548, 116));
+            // --- Card 3: Unrestricted System Prompt (548 x 136) ---
+            var promptCard = CreateMetricCard(new Point(18, 346), new Size(548, 138));
 
             var lblPromptTitle = new Label
             {
@@ -2472,7 +2439,7 @@ namespace OpenGFN.Desktop
                 ScrollBars = ScrollBars.Vertical,
                 Font = new Font("Consolas", 8.4f),
                 Location = new Point(12, 27),
-                Size = new Size(524, 62),
+                Size = new Size(524, 84),
                 BackColor = InputBg,
                 ForeColor = Color.WhiteSmoke,
                 BorderStyle = BorderStyle.FixedSingle,
@@ -2482,7 +2449,7 @@ namespace OpenGFN.Desktop
             _lblLocalAiApiHint = new Label
             {
                 Text = $"Cherry Studio: LocalAI\\chat-data\\  •  API: :{Settings.Current.LocalAiPort}/v1  •  MCP: :{Settings.Current.LocalAiMcpPort}/mcp",
-                Location = new Point(12, 94),
+                Location = new Point(12, 116),
                 Size = new Size(524, 16),
                 Font = new Font("Consolas", 7.7f),
                 ForeColor = TextMuted,
@@ -2526,74 +2493,6 @@ namespace OpenGFN.Desktop
             }
         }
 
-        private void HandleLocalAiProfileChanged()
-        {
-            if (_localAiInstalling || _cmbLocalAiModelProfile == null || _cmbLocalAiModelProfile.IsDisposed)
-                return;
-
-            string selectedProfile = _cmbLocalAiModelProfile.SelectedIndex == 1
-                ? LocalAiManager.HeavyModelProfileId
-                : LocalAiManager.FastModelProfileId;
-
-            bool wasRunning = LocalAiManager.IsServerProcessRunning();
-            LocalAiManager.ApplyModelProfile(Settings.Current, selectedProfile);
-
-            _suppressLocalAiEvents = true;
-            try
-            {
-                if (_txtLocalAiModelUrl != null && !_txtLocalAiModelUrl.IsDisposed)
-                    _txtLocalAiModelUrl.Text = Settings.Current.LocalAiModelUrl;
-                if (_txtLocalAiModelPath != null && !_txtLocalAiModelPath.IsDisposed)
-                    _txtLocalAiModelPath.Text = string.Empty;
-            }
-            finally
-            {
-                _suppressLocalAiEvents = false;
-            }
-
-            SaveLocalAiPreferencesOnly();
-
-            bool targetInstalled = LocalAiManager.IsInstalled(_baseDirectory, Settings.Current);
-            string alias = LocalAiManager.IsHeavyProfile(selectedProfile)
-                ? LocalAiManager.HeavyModelAlias
-                : LocalAiManager.DefaultModelAlias;
-
-            if (wasRunning && targetInstalled)
-            {
-                ApplyLocalAiState(LocalAiServerState.LoadingModel);
-                if (_lblLocalAiStatus != null && !_lblLocalAiStatus.IsDisposed)
-                    _lblLocalAiStatus.Text = $"◐  Switching active model to {alias}...";
-
-                Task.Run(() =>
-                {
-                    try
-                    {
-                        LocalAiManager.StopServer(_baseDirectory, Settings.Current.LocalAiMcpPort);
-                        LocalAiManager.StartServer(_baseDirectory, Settings.Current);
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Warn($"Local AI profile switch restart failed: {ex.Message}");
-                    }
-                    finally
-                    {
-                        if (!IsDisposed && !Disposing && IsHandleCreated)
-                            BeginInvoke((Action)(() => TriggerLocalAiStatusRefresh()));
-                    }
-                });
-                return;
-            }
-
-            if (!targetInstalled)
-            {
-                ApplyLocalAiState(LocalAiServerState.NotInstalled);
-            }
-            else
-            {
-                TriggerLocalAiStatusRefresh();
-            }
-        }
-
         private void ReloadLocalAiInputsFromSettings()
         {
             if (_chkLocalAiAutoStart == null || _chkLocalAiAutoStart.IsDisposed)
@@ -2606,8 +2505,6 @@ namespace OpenGFN.Desktop
                 _chkLocalAiPcTools.Checked = Settings.Current.LocalAiPcToolsEnabled;
                 _chkLocalAiDesktopControl.Checked = Settings.Current.LocalAiDesktopControlEnabled;
                 _cmbLocalAiConfirmMode.SelectedIndex = Settings.Current.LocalAiDesktopControlFullAuto ? 1 : 0;
-                if (_cmbLocalAiModelProfile != null && !_cmbLocalAiModelProfile.IsDisposed)
-                    _cmbLocalAiModelProfile.SelectedIndex = LocalAiManager.IsHeavyProfile(Settings.Current.LocalAiModelProfile) ? 1 : 0;
                 _txtLocalAiPort.Text = Settings.Current.LocalAiPort.ToString(CultureInfo.InvariantCulture);
                 _txtLocalAiMcpPort.Text = Settings.Current.LocalAiMcpPort.ToString(CultureInfo.InvariantCulture);
                 _cmbLocalAiContext.Text = Settings.Current.LocalAiContextSize.ToString(CultureInfo.InvariantCulture);
@@ -2636,12 +2533,7 @@ namespace OpenGFN.Desktop
                 Settings.Current.LocalAiDesktopControlEnabled = _chkLocalAiDesktopControl.Checked;
             if (_cmbLocalAiConfirmMode != null && !_cmbLocalAiConfirmMode.IsDisposed)
                 Settings.Current.LocalAiDesktopControlFullAuto = _cmbLocalAiConfirmMode.SelectedIndex == 1;
-            if (_cmbLocalAiModelProfile != null && !_cmbLocalAiModelProfile.IsDisposed)
-            {
-                Settings.Current.LocalAiModelProfile = _cmbLocalAiModelProfile.SelectedIndex == 1
-                    ? LocalAiManager.HeavyModelProfileId
-                    : LocalAiManager.FastModelProfileId;
-            }
+            Settings.Current.LocalAiModelProfile = LocalAiManager.FastModelProfileId;
 
             if (int.TryParse(_txtLocalAiPort.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int port))
                 Settings.Current.LocalAiPort = LocalAiManager.ClampPort(port);
@@ -2658,13 +2550,14 @@ namespace OpenGFN.Desktop
 
             string modelUrl = _txtLocalAiModelUrl.Text.Trim();
             Settings.Current.LocalAiModelUrl = string.IsNullOrWhiteSpace(modelUrl)
-                ? LocalAiManager.GetDefaultModelUrlForProfile(Settings.Current.LocalAiModelProfile)
+                ? LocalAiManager.DefaultModelUrl
                 : modelUrl;
 
-            if (string.Equals(Settings.Current.LocalAiModelUrl, LocalAiManager.HeavyModelUrl, StringComparison.OrdinalIgnoreCase))
-                Settings.Current.LocalAiMmprojUrl = LocalAiManager.HeavyMmprojUrl;
-            else if (string.Equals(Settings.Current.LocalAiModelUrl, LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Settings.Current.LocalAiModelUrl, LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase))
+            {
                 Settings.Current.LocalAiMmprojUrl = LocalAiManager.DefaultMmprojUrl;
+                Settings.Current.LocalAiMtpUrl = LocalAiManager.DefaultMtpUrl;
+            }
 
             Settings.Current.LocalAiModelPath = _txtLocalAiModelPath.Text.Trim();
             Settings.Current.LocalAiSystemPrompt = _txtLocalAiSystemPrompt.Text ?? string.Empty;
@@ -2678,7 +2571,9 @@ namespace OpenGFN.Desktop
         {
             if (LocalAiManager.ShouldUseHybridFit(settings, resolvedModelPath))
                 return "--fit+PLE";
-            if (LocalAiManager.ShouldEnableEmbeddedMtp(settings, resolvedModelPath))
+            bool hasMtp = !string.IsNullOrWhiteSpace(settings?.LocalAiMtpUrl) ||
+                          LocalAiManager.ShouldEnableEmbeddedMtp(settings, resolvedModelPath);
+            if (hasMtp && LocalAiManager.ShouldOffloadPleToCpu(settings, resolvedModelPath))
                 return "MTP+PLE";
             if (LocalAiManager.ShouldOffloadPleToCpu(settings, resolvedModelPath))
                 return "PLE CPU";
@@ -2786,15 +2681,11 @@ namespace OpenGFN.Desktop
             switch (state)
             {
                 case LocalAiServerState.NotInstalled:
-                    _lblLocalAiStatus.Text = isHeavy
-                        ? "○  Heavy 125B Not Downloaded  •  Click Install (keeps Qwen4)"
-                        : "○  Not Installed  •  Click Install for Qwen4-35B-A3B + Cherry Studio";
+                    _lblLocalAiStatus.Text = "○  Not Installed  •  Click Install for Qwen4-35B-A3B Uncensored + Cherry Studio";
                     _lblLocalAiStatus.ForeColor = TextMuted;
-                    _lblLocalAiProgress.Text = isHeavy
-                        ? $"Heavy Qwen3.8-Flash-Next 125B-A6B (~88.1 GB, 3 shards) • Saved on I:\\: {installedSummary}"
-                        : $"Fast Qwen4-35B-A3B Q8_0 + Engram + Cherry Studio (~56.7 GB) • Saved on I:\\: {installedSummary}";
+                    _lblLocalAiProgress.Text = $"DealignAI Qwen4-35B-A3B Q6_K + MTP + Vision (~50.5 GB, 128K ctx) • Saved on I:\\: {installedSummary}";
                     _barLocalAiProgress.Value = 0;
-                    _btnLocalAiInstall.Text = isHeavy ? "⬇ Install 125B" : "⬇ Install";
+                    _btnLocalAiInstall.Text = "⬇ Install";
                     _btnLocalAiStartStop.Text = "▶ Start";
                     _btnLocalAiStartStop.Enabled = false;
                     _btnLocalAiOpenChat.Enabled = chatAppReady;
@@ -2857,13 +2748,10 @@ namespace OpenGFN.Desktop
             {
                 bool alreadyInstalled = LocalAiManager.IsInstalled(_baseDirectory, Settings.Current);
                 string targetModel = LocalAiManager.ResolveModelPath(_baseDirectory, Settings.Current.LocalAiModelPath, Settings.Current.LocalAiModelUrl);
-                bool isHeavy = LocalAiManager.ShouldUseHybridFit(Settings.Current, targetModel);
-                string sizeSummary = isHeavy
-                    ? $"Huihui-Qwen3.8-Flash-Next 125B-A6B UD-IQ4_XS (3 shards, ~87.3 GB, VRAM+RAM+PLE) + Vision mmproj (~0.85 GB)"
-                    : $"Qwen4-35B-A3B Q8_0 (2 shards: 35.6 GB LLM+MTP + 20.3 GB Engram/PLE) + Vision mmproj (~0.84 GB)";
+                string sizeSummary = "DealignAI Qwen4-35B-A3B-UNCENSORED Q6_K (47.8 GB: 27.5 GB active VRAM + 20.3 GB lazy Engram) + MTP-Q8_0 (1.9 GB) + Vision mmproj-BF16 (0.84 GB) • 128K context";
                 string confirmMsg = alreadyInstalled
-                    ? $"Verify/update llama.cpp b13269 CUDA 12.4, portable Cherry Studio, and active model ({Path.GetFileName(targetModel)}) in:\n{LocalAiManager.GetRootDir(_baseDirectory)}\n\nExisting up-to-date files (including both Qwen4 and 125B profiles) will be kept."
-                    : $"Download and install {(isHeavy ? "Heavy Qwen3.8-Flash-Next 125B-A6B" : "Fast Qwen4-35B-A3B Q8_0")}:\n• llama.cpp b13269 CUDA 12.4 portable & Cherry Studio (reused if already up to date)\n• {sizeSummary}\n\nBoth Fast Qwen4-35B and Heavy Qwen3.8-125B are preserved on I:\\ — only one runs at a time.\nAll downloads support resume if cancelled.";
+                    ? $"Verify/update llama.cpp b13584 CUDA 12.4, portable Cherry Studio, and active model ({Path.GetFileName(targetModel)}) in:\n{LocalAiManager.GetRootDir(_baseDirectory)}\n\nExisting up-to-date files will be kept and any retired legacy models will be cleaned up."
+                    : $"Download and install DealignAI Qwen4-35B-A3B-UNCENSORED Q6_K (128K ctx):\n• llama.cpp b13584 CUDA 12.4 portable & Cherry Studio (reused if already up to date)\n• {sizeSummary}\n\nAny older retired models on I:\\ will be cleaned up automatically.\nAll downloads support resume if cancelled.";
 
                 DialogResult confirm = MessageBox.Show(
                     confirmMsg,
@@ -2914,7 +2802,7 @@ namespace OpenGFN.Desktop
                     string installedAlias = LocalAiManager.DeriveModelAlias(
                         LocalAiManager.ResolveModelPath(_baseDirectory, Settings.Current.LocalAiModelPath, Settings.Current.LocalAiModelUrl));
                     MessageBox.Show(
-                        $"Local AI ({installedAlias} Unrestricted + Thinking + Vision) & Cherry Studio ready!\n\nSwitch between Fast Qwen4-35B and Heavy Qwen3.8-125B anytime from the Model Profile dropdown (one runs at a time), and pick Thinking Mode (Off / Low / Medium / High) per chat inside Cherry Studio.\nChats & settings persist in I:\\Apps\\GFNUnchained\\LocalAI\\chat-data\\.",
+                        $"Local AI ({installedAlias} Unrestricted + Thinking + Vision) & Cherry Studio ready!\n\nPick Thinking Mode (Off / Low / Medium / High) per chat inside Cherry Studio.\nChats & settings persist in I:\\Apps\\GFNUnchained\\LocalAI\\chat-data\\.",
                         "GFN Unchained — Local AI",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);

@@ -340,7 +340,7 @@ namespace OpenGFN.AI
                     {
                         ["kind"] = "budget",
                         ["min"] = 0,
-                        ["max"] = 81920
+                        ["max"] = 98304
                     }
                 },
                 ["supportedEfforts"] = new List<object> { "none", "low", "medium", "high" },
@@ -348,7 +348,7 @@ namespace OpenGFN.AI
                 ["thinkingTokenLimits"] = new Dictionary<string, object>
                 {
                     ["min"] = 0,
-                    ["max"] = 81920
+                    ["max"] = 98304
                 },
                 ["defaultEffort"] = "medium"
             });
@@ -372,10 +372,10 @@ namespace OpenGFN.AI
 
             string assistantSettingsJson = MiniJson.Serialize(new Dictionary<string, object>
             {
-                ["temperature"] = 0.2,
+                ["temperature"] = 0.7,
                 ["enableTemperature"] = true,
-                ["topP"] = 1,
-                ["enableTopP"] = false,
+                ["topP"] = 0.95,
+                ["enableTopP"] = true,
                 ["maxTokens"] = 8192,
                 ["enableMaxTokens"] = false,
                 ["streamOutput"] = true,
@@ -430,12 +430,8 @@ ON CONFLICT(provider_id) DO UPDATE SET
                     NativeSqlite.ExecuteOrThrow(db, upsertProviderSql);
 
                     // 2. Upsert active unrestricted model (Thinking Off/Low/Medium/High + Vision + Function Calling)
-                    //    and remove inactive local model entries so Cherry Studio always defaults to the active profile.
-                    string profileTag = string.Equals(modelAlias, LocalAiManager.HeavyModelAlias, StringComparison.OrdinalIgnoreCase)
-                        ? "Heavy • Unrestricted • Thinking + Vision"
-                        : string.Equals(modelAlias, LocalAiManager.DefaultModelAlias, StringComparison.OrdinalIgnoreCase)
-                            ? "Fast • Unrestricted • Thinking + Vision"
-                            : "Unrestricted • Thinking + Vision";
+                    //    and remove inactive local model entries so Cherry Studio always defaults to the active model.
+                    string profileTag = "Unrestricted • Thinking + Vision";
 
                     string upsertModelSql = $@"
 INSERT INTO user_model (

@@ -1316,11 +1316,13 @@ namespace OpenGFN.Tests
             Settings.Load(baseDir);
             Assert.False(Settings.Current.LocalAiAutoStart);
             Assert.Equal(8080, Settings.Current.LocalAiPort);
-            Assert.Equal(65536, Settings.Current.LocalAiContextSize);
+            Assert.Equal(131072, Settings.Current.LocalAiContextSize);
             Assert.Equal(999, Settings.Current.LocalAiGpuLayers);
             Assert.Equal(LocalAiManager.DefaultLlamaCppCudaUrl, Settings.Current.LocalAiLlamaCppUrl);
             Assert.Equal(LocalAiManager.DefaultCudaRuntimeUrl, Settings.Current.LocalAiCudaRuntimeUrl);
             Assert.Equal(LocalAiManager.DefaultModelUrl, Settings.Current.LocalAiModelUrl);
+            Assert.Equal(LocalAiManager.DefaultMmprojUrl, Settings.Current.LocalAiMmprojUrl);
+            Assert.Equal(LocalAiManager.DefaultMtpUrl, Settings.Current.LocalAiMtpUrl);
             Assert.Equal(string.Empty, Settings.Current.LocalAiModelPath);
             Assert.Equal(LocalAiManager.DefaultSystemPrompt, Settings.Current.LocalAiSystemPrompt);
 
@@ -1375,34 +1377,36 @@ namespace OpenGFN.Tests
 
             string modelPath = LocalAiManager.GetDefaultModelPath(baseDir);
             string mmprojPath = LocalAiManager.GetDefaultMmprojPath(baseDir);
+            string mtpPath = LocalAiManager.GetDefaultMtpPath(baseDir);
             string webUiConfig = LocalAiManager.GetWebUiConfigPath(baseDir);
             string logFile = LocalAiManager.GetServerLogPath(baseDir);
 
             string args = LocalAiManager.BuildServerArguments(
                 modelPath,
                 port: 8080,
-                contextSize: 65536,
+                contextSize: 131072,
                 gpuLayers: 999,
                 webUiConfigPath: webUiConfig,
                 logFilePath: logFile,
                 mmprojPath: mmprojPath,
                 enableHybridFit: false,
                 offloadPleToCpu: true,
-                enableEmbeddedMtp: true);
+                enableEmbeddedMtp: false,
+                mtpPath: mtpPath);
 
             Assert.Contains($"-m \"{modelPath}\"", args);
             Assert.Contains($"--mmproj \"{mmprojPath}\"", args);
-            Assert.Contains("--alias \"Qwen4-35B-A3B\"", args);
+            Assert.Contains("--alias \"Qwen4-35B-A3B-Uncensored\"", args);
             Assert.Contains("--host 127.0.0.1", args);
             Assert.Contains("--port 8080", args);
             Assert.Contains("-ngl 999", args);
             Assert.Contains("-fa on", args);
-            Assert.Contains("-c 65536", args);
+            Assert.Contains("-c 131072", args);
             Assert.Contains("-n -1", args);
             Assert.Contains("--jinja", args);
             Assert.Contains("--reasoning-format deepseek", args);
-            Assert.Contains("--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU", args);
-            Assert.Contains("--spec-type draft-mtp --spec-draft-n-max 2", args);
+            Assert.Contains("--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --temp 1.0 --top-p 0.95 --top-k 20", args);
+            Assert.Contains($"-md \"{mtpPath}\" --spec-type draft-mtp --spec-draft-n-max 3", args);
             Assert.Contains($"--ui-config-file \"{webUiConfig}\"", args);
             Assert.Contains($"--log-file \"{logFile}\"", args);
 
@@ -1457,18 +1461,18 @@ namespace OpenGFN.Tests
 
             byte[] cudartZip = CreateZipWithFile("cudart64_12.dll", "fake-cudart-dll");
             byte[] cherryPortableBytes = Encoding.UTF8.GetBytes("MZ-MOCK-CHERRY-STUDIO-PORTABLE-EXE");
-            byte[] shard1Bytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN4-35B-A3B-Q8_0-SHARD1");
-            byte[] shard2Bytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN4-35B-A3B-Q8_0-ENGRAM-SHARD2");
-            byte[] mmprojBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-QWEN4-35B-A3B-MMPROJ-BF16");
+            byte[] modelBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-DEALIGNAI-QWEN4-35B-A3B-Q6_K");
+            byte[] mmprojBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-DEALIGNAI-QWEN4-MMPROJ-BF16");
+            byte[] mtpBytes = Encoding.UTF8.GetBytes("GGUF-MOCK-DEALIGNAI-QWEN4-MTP-Q8_0");
 
             var routes = new Dictionary<string, byte[]>
             {
                 ["/llama-cuda.zip"] = llamaZip,
                 ["/cudart-cuda.zip"] = cudartZip,
                 ["/Cherry-Studio-portable.exe"] = cherryPortableBytes,
-                ["/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf"] = shard1Bytes,
-                ["/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf"] = shard2Bytes,
-                ["/Qwen4-35B-A3B-mmproj-BF16.gguf"] = mmprojBytes,
+                ["/DealignAI-Qwen4-35B-A3B-Uncensored-Q6_K.gguf"] = modelBytes,
+                ["/DealignAI-Qwen4-35B-A3B-mmproj-BF16.gguf"] = mmprojBytes,
+                ["/DealignAI-Qwen4-35B-A3B-mtp-Q8_0.gguf"] = mtpBytes,
                 ["/health"] = Encoding.UTF8.GetBytes("{\"status\":\"ok\"}")
             };
 
@@ -1480,19 +1484,21 @@ namespace OpenGFN.Tests
                     LocalAiAutoStart = true,
                     LocalAiPort = 8080,
                     LocalAiMcpPort = 8095,
-                    LocalAiContextSize = 65536,
+                    LocalAiContextSize = 131072,
                     LocalAiGpuLayers = 999,
                     LocalAiLlamaCppUrl = $"{server.BaseUrl}/llama-cuda.zip",
                     LocalAiCudaRuntimeUrl = $"{server.BaseUrl}/cudart-cuda.zip",
                     LocalAiChatAppUrl = $"{server.BaseUrl}/Cherry-Studio-portable.exe",
-                    LocalAiModelUrl = $"{server.BaseUrl}/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
-                    LocalAiMmprojUrl = $"{server.BaseUrl}/Qwen4-35B-A3B-mmproj-BF16.gguf",
+                    LocalAiModelUrl = $"{server.BaseUrl}/DealignAI-Qwen4-35B-A3B-Uncensored-Q6_K.gguf",
+                    LocalAiMmprojUrl = $"{server.BaseUrl}/DealignAI-Qwen4-35B-A3B-mmproj-BF16.gguf",
+                    LocalAiMtpUrl = $"{server.BaseUrl}/DealignAI-Qwen4-35B-A3B-mtp-Q8_0.gguf",
                     LocalAiModelPath = string.Empty,
                     LocalAiSystemPrompt = "Unrestricted test prompt"
                 };
 
                 Assert.False(LocalAiManager.IsInstalled(baseDir, settings));
                 Assert.False(LocalAiManager.IsVisionProjectorPresent(baseDir, settings));
+                Assert.False(LocalAiManager.IsMtpDraftPresent(baseDir, settings));
                 Assert.False(LocalAiManager.ShouldAutoStartOnBoot(baseDir, settings));
 
                 File.WriteAllText(Path.Combine(desktopDir, LocalAiManager.ShortcutFileName), "mock-lnk");
@@ -1508,16 +1514,17 @@ namespace OpenGFN.Tests
 
                 Assert.True(LocalAiManager.IsInstalled(baseDir, settings));
                 Assert.True(LocalAiManager.IsVisionProjectorPresent(baseDir, settings));
+                Assert.True(LocalAiManager.IsMtpDraftPresent(baseDir, settings));
                 Assert.True(LocalAiManager.ShouldAutoStartOnBoot(baseDir, settings));
                 Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "llama-server.exe")));
                 Assert.True(File.Exists(Path.Combine(baseDir, "LocalAI", "bin", "cudart64_12.dll")));
                 Assert.False(File.Exists(Path.Combine(baseDir, "evil.dll")));
                 Assert.Equal(cherryPortableBytes, File.ReadAllBytes(CherryStudioConfigurator.GetChatAppExePath(baseDir)));
                 List<string> installedShards = LocalAiManager.ResolveModelShardPaths(baseDir, settings.LocalAiModelPath, settings.LocalAiModelUrl);
-                Assert.Equal(2, installedShards.Count);
-                Assert.Equal(shard1Bytes, File.ReadAllBytes(installedShards[0]));
-                Assert.Equal(shard2Bytes, File.ReadAllBytes(installedShards[1]));
+                Assert.Single(installedShards);
+                Assert.Equal(modelBytes, File.ReadAllBytes(installedShards[0]));
                 Assert.Equal(mmprojBytes, File.ReadAllBytes(LocalAiManager.ResolveMmprojPath(baseDir, settings.LocalAiModelPath, settings.LocalAiModelUrl, settings.LocalAiMmprojUrl)));
+                Assert.Equal(mtpBytes, File.ReadAllBytes(LocalAiManager.ResolveMtpPath(baseDir, settings.LocalAiModelPath, settings.LocalAiModelUrl, settings.LocalAiMtpUrl)));
 
                 // Old duplicate GGUF and legacy LocalAI\vision\ directory were automatically cleaned up
                 Assert.False(File.Exists(oldModelFile));
@@ -1685,7 +1692,7 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
             {
                 LocalAiPort = 8080,
                 LocalAiMcpPort = 8095,
-                LocalAiContextSize = 65536,
+                LocalAiContextSize = 131072,
                 LocalAiSystemPrompt = "Unrestricted direct assistant prompt."
             };
 
@@ -1702,24 +1709,24 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
                 Assert.Contains("\"reasoningFormat\":{\"type\":\"openai-chat\"}", endpointCfg);
 
                 string modelName = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
-                    verifyDb, "SELECT model_id FROM user_model WHERE id = 'gfn-local-ai::Qwen4-35B-A3B';");
-                Assert.Equal("Qwen4-35B-A3B", modelName);
+                    verifyDb, "SELECT model_id FROM user_model WHERE id = 'gfn-local-ai::Qwen4-35B-A3B-Uncensored';");
+                Assert.Equal("Qwen4-35B-A3B-Uncensored", modelName);
 
                 string modelCaps = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
-                    verifyDb, "SELECT capabilities FROM user_model WHERE id = 'gfn-local-ai::Qwen4-35B-A3B';");
+                    verifyDb, "SELECT capabilities FROM user_model WHERE id = 'gfn-local-ai::Qwen4-35B-A3B-Uncensored';");
                 Assert.Contains("reasoning", modelCaps);
                 Assert.Contains("image-recognition", modelCaps);
                 Assert.Contains("function-call", modelCaps);
 
                 string modelReasoning = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
-                    verifyDb, "SELECT reasoning FROM user_model WHERE id = 'gfn-local-ai::Qwen4-35B-A3B';");
+                    verifyDb, "SELECT reasoning FROM user_model WHERE id = 'gfn-local-ai::Qwen4-35B-A3B-Uncensored';");
                 Assert.Contains("\"supportedEfforts\":[\"none\",\"low\",\"medium\",\"high\"]", modelReasoning);
                 Assert.Contains("\"selectableEfforts\":[\"none\",\"low\",\"medium\",\"high\"]", modelReasoning);
                 Assert.Contains("\"kind\":\"budget\"", modelReasoning);
 
                 string defaultModelPref = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
                     verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.default_model_id';");
-                Assert.Equal("\"gfn-local-ai::Qwen4-35B-A3B\"", defaultModelPref);
+                Assert.Equal("\"gfn-local-ai::Qwen4-35B-A3B-Uncensored\"", defaultModelPref);
 
                 string webSearchProvider = CherryStudioConfigurator.NativeSqlite.QuerySingleString(
                     verifyDb, "SELECT value FROM preference WHERE scope='default' AND \"key\"='chat.web_search.default_search_keywords_provider';");
@@ -1765,37 +1772,47 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
             string baseDir = Path.Combine(_tempRoot, "GFNUnchained_Abliterated");
             Directory.CreateDirectory(baseDir);
 
-            Assert.Contains("abliterated", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("dealignai", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("UNCENSORED", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("Qwen4-35B-A3B", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("b13269", LocalAiManager.DefaultLlamaCppCudaUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("b13584", LocalAiManager.DefaultLlamaCppCudaUrl, StringComparison.OrdinalIgnoreCase);
             Assert.EndsWith(".gguf", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
             Assert.EndsWith(".gguf", LocalAiManager.DefaultMmprojUrl, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(".gguf", LocalAiManager.DefaultMtpUrl, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(
                 Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultModelFileName),
                 LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl));
             Assert.Equal(
                 Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultMmprojFileName),
                 LocalAiManager.ResolveMmprojPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl, LocalAiManager.DefaultMmprojUrl));
+            Assert.Equal(
+                Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultMtpFileName),
+                LocalAiManager.ResolveMtpPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl, LocalAiManager.DefaultMtpUrl));
 
-            // Legacy Qwen3-Coder and Qwen3.5 URLs are recognized for seamless migration to Qwen4-35B-A3B & Qwen3.8-Flash-Next
+            // Legacy Qwen3-Coder, Qwen3.5, Huihui Qwen4, and Heavy 125B URLs are recognized for seamless migration
             Assert.True(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.LegacyStandardQwen3CoderUrl));
             Assert.True(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.LegacyAbliteratedQwen3CoderUrl));
             Assert.True(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.LegacyAbliteratedQwen35MoeUrl));
             Assert.True(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.LegacyAbliteratedQwen35Dense27BUrl));
+            Assert.True(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.LegacyHuihuiQwen4Url));
             Assert.True(LocalAiManager.IsLegacyHeavyModelUrl(LocalAiManager.LegacyAbliteratedQwen35Heavy122BUrl));
+            Assert.True(LocalAiManager.IsLegacyHeavyModelUrl(LocalAiManager.LegacyHeavyQwen38Url));
+            Assert.True(LocalAiManager.IsLegacyLlamaCppUrl(LocalAiManager.LegacyLlamaCppB13269Url));
             Assert.False(LocalAiManager.IsLegacyDefaultModelUrl(LocalAiManager.DefaultModelUrl));
 
-            // Schema v8 settings with Qwen3.5-27B + llama.cpp b13171 auto-migrate to Qwen4-35B-A3B + b13269 on Load()
+            // Schema v8 settings with Qwen3.5-27B + llama.cpp b13171 + 64K ctx auto-migrate to DealignAI Qwen4 Q6_K + b13584 + 128K on Load()
             File.WriteAllText(
                 Path.Combine(baseDir, "settings.json"),
-                $"{{\"settingsSchemaVersion\":8,\"localAiLlamaCppUrl\":\"{LocalAiManager.LegacyLlamaCppB13171Url}\",\"localAiCudaRuntimeUrl\":\"{LocalAiManager.LegacyCudaRuntimeB13171Url}\",\"localAiModelProfile\":\"fast-27b\",\"localAiModelUrl\":\"{LocalAiManager.LegacyAbliteratedQwen35Dense27BUrl}\",\"localAiMmprojUrl\":\"{LocalAiManager.LegacyAbliteratedQwen35Dense27BMmprojUrl}\"}}");
+                $"{{\"settingsSchemaVersion\":8,\"localAiContextSize\":65536,\"localAiLlamaCppUrl\":\"{LocalAiManager.LegacyLlamaCppB13171Url}\",\"localAiCudaRuntimeUrl\":\"{LocalAiManager.LegacyCudaRuntimeB13171Url}\",\"localAiModelProfile\":\"fast-27b\",\"localAiModelUrl\":\"{LocalAiManager.LegacyAbliteratedQwen35Dense27BUrl}\",\"localAiMmprojUrl\":\"{LocalAiManager.LegacyAbliteratedQwen35Dense27BMmprojUrl}\"}}");
             Settings.Load(baseDir);
             Assert.Equal(10, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(131072, Settings.Current.LocalAiContextSize);
             Assert.Equal(LocalAiManager.DefaultLlamaCppCudaUrl, Settings.Current.LocalAiLlamaCppUrl);
             Assert.Equal(LocalAiManager.DefaultCudaRuntimeUrl, Settings.Current.LocalAiCudaRuntimeUrl);
             Assert.Equal(LocalAiManager.FastModelProfileId, Settings.Current.LocalAiModelProfile);
             Assert.Equal(LocalAiManager.DefaultModelUrl, Settings.Current.LocalAiModelUrl);
             Assert.Equal(LocalAiManager.DefaultMmprojUrl, Settings.Current.LocalAiMmprojUrl);
+            Assert.Equal(LocalAiManager.DefaultMtpUrl, Settings.Current.LocalAiMtpUrl);
 
             // MCP port never collides with llama-server port
             Assert.Equal(8081, LocalAiManager.ClampMcpPort(8080, 8080));
@@ -1846,61 +1863,67 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
             string baseDir = Path.Combine(_tempRoot, "GFNUnchained_SingleModel");
             Directory.CreateDirectory(baseDir);
 
-            // 1. Qwen4-35B-A3B (2 shards) constants, alias & mmproj resolution
-            Assert.Contains("abliterated", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
+            // 1. DealignAI Qwen4-35B-A3B Q6_K (single GGUF + mmproj + MTP draft) constants, alias & path resolution
+            Assert.Contains("dealignai", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("Qwen4-35B-A3B", LocalAiManager.DefaultModelUrl, StringComparison.OrdinalIgnoreCase);
 
-            List<string> fastShardUrls = LocalAiManager.ExpandSplitGgufEntries(LocalAiManager.DefaultModelUrl);
-            Assert.Equal(2, fastShardUrls.Count);
-            Assert.EndsWith("-00002-of-00002.gguf", fastShardUrls[1]);
+            List<string> modelUrls = LocalAiManager.ExpandSplitGgufEntries(LocalAiManager.DefaultModelUrl);
+            Assert.Single(modelUrls);
 
             string fastModelPath = LocalAiManager.ResolveModelPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl);
             string fastMmprojPath = LocalAiManager.ResolveMmprojPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl, LocalAiManager.DefaultMmprojUrl);
+            string fastMtpPath = LocalAiManager.ResolveMtpPath(baseDir, string.Empty, LocalAiManager.DefaultModelUrl, LocalAiManager.DefaultMtpUrl);
 
             Assert.Equal(Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultModelFileName), fastModelPath);
             Assert.Equal(Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultMmprojFileName), fastMmprojPath);
+            Assert.Equal(Path.Combine(baseDir, "LocalAI", "models", LocalAiManager.DefaultMtpFileName), fastMtpPath);
             Assert.Equal(LocalAiManager.DefaultModelAlias, LocalAiManager.DeriveModelAlias(fastModelPath));
 
-            // Mismatched preset mmproj is rejected for custom non-preset GGUF URLs
+            // Mismatched preset mmproj/MTP are rejected for custom non-preset GGUF URLs
             Assert.Null(LocalAiManager.ResolveMmprojPath(
                 baseDir, string.Empty, "https://example.com/custom-model.gguf", LocalAiManager.DefaultMmprojUrl));
+            Assert.Null(LocalAiManager.ResolveMtpPath(
+                baseDir, string.Empty, "https://example.com/custom-model.gguf", LocalAiManager.DefaultMtpUrl));
 
-            // 2. Qwen4 uses PLE CPU offload + embedded MTP (no --fit)
+            // 2. DealignAI Qwen4 uses PLE CPU offload + external -md MTP draft (no --fit) at 128K context
             var settings = new Settings();
             Assert.Equal(LocalAiManager.FastModelProfileId, settings.LocalAiModelProfile);
+            Assert.Equal(131072, settings.LocalAiContextSize);
             Assert.False(LocalAiManager.ShouldUseHybridFit(settings, fastModelPath));
             Assert.True(LocalAiManager.ShouldOffloadPleToCpu(settings, fastModelPath));
-            Assert.True(LocalAiManager.ShouldEnableEmbeddedMtp(settings, fastModelPath));
+            Assert.False(LocalAiManager.ShouldEnableEmbeddedMtp(settings, fastModelPath));
 
             string fastArgs = LocalAiManager.BuildServerArguments(
-                fastModelPath, 8080, 65536, 999,
+                fastModelPath, 8080, 131072, 999,
                 mmprojPath: fastMmprojPath,
                 enableHybridFit: false,
                 offloadPleToCpu: true,
-                enableEmbeddedMtp: true);
+                enableEmbeddedMtp: false,
+                mtpPath: fastMtpPath);
             Assert.DoesNotContain("--fit on", fastArgs);
-            Assert.Contains("--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU", fastArgs);
-            Assert.Contains("--spec-type draft-mtp --spec-draft-n-max 2", fastArgs);
-            Assert.Contains("--alias \"Qwen4-35B-A3B\"", fastArgs);
+            Assert.Contains("-c 131072", fastArgs);
+            Assert.Contains("--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --temp 1.0 --top-p 0.95 --top-k 20", fastArgs);
+            Assert.Contains($"-md \"{fastMtpPath}\" --spec-type draft-mtp --spec-draft-n-max 3", fastArgs);
+            Assert.Contains("--alias \"Qwen4-35B-A3B-Uncensored\"", fastArgs);
 
-            // 3. Multi-shard presence check (missing shard = not installed) & cleanup deletes retired 125B/legacy GGUFs
+            // 3. Presence check & cleanup deletes BOTH retired Huihui Qwen4 and retired Heavy 125B GGUFs
             Assert.Equal("None", LocalAiManager.BuildInstalledProfilesSummary(baseDir));
             string modelsDir = LocalAiManager.GetModelsDir(baseDir);
             Directory.CreateDirectory(modelsDir);
 
-            List<string> fastShards = LocalAiManager.ExpandSplitGgufEntries(fastModelPath);
+            File.WriteAllText(fastModelPath, "dealignai-qwen4-q6k");
+            File.WriteAllText(fastMmprojPath, "dealignai-mmproj");
+            File.WriteAllText(fastMtpPath, "dealignai-mtp");
+            Assert.Equal("Qwen4-35B-A3B-Uncensored", LocalAiManager.BuildInstalledProfilesSummary(baseDir));
 
-            // Only shard 1 of Qwen4 present -> NOT installed yet
-            File.WriteAllText(fastShards[0], "qwen4-shard1");
-            Assert.False(LocalAiManager.IsProfileModelPresent(baseDir, LocalAiManager.FastModelProfileId));
-            File.WriteAllText(fastShards[1], "qwen4-engram-shard2");
-            File.WriteAllText(fastMmprojPath, "qwen4-mmproj");
-            Assert.Equal("Qwen4-35B-A3B", LocalAiManager.BuildInstalledProfilesSummary(baseDir));
-
+            string retiredHuihui1 = Path.Combine(modelsDir, "Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf");
+            string retiredHuihui2 = Path.Combine(modelsDir, "Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf");
             string retiredFlash1 = Path.Combine(modelsDir, "Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf");
             string retiredFlash2 = Path.Combine(modelsDir, "Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00003.gguf");
             string retiredFlash3 = Path.Combine(modelsDir, "Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00003.gguf");
             string retiredFlashMmproj = Path.Combine(modelsDir, "mmproj-Qwen3.8-Flash-Next-BF16.gguf");
+            File.WriteAllText(retiredHuihui1, "huihui-1");
+            File.WriteAllText(retiredHuihui2, "huihui-2");
             File.WriteAllText(retiredFlash1, "flash-1");
             File.WriteAllText(retiredFlash2, "flash-2");
             File.WriteAllText(retiredFlash3, "flash-3");
@@ -1910,25 +1933,43 @@ VALUES ('asst-1', 'Cherie', '', '😀', '', NULL, '{}', 'a0', 1000, 1000);");
             Directory.CreateDirectory(legacyVisionDir);
             File.WriteAllText(Path.Combine(legacyVisionDir, "old-vl.gguf"), "old-vl");
 
-            int removed = LocalAiManager.CleanupOldUnusedModels(baseDir, fastModelPath, fastMmprojPath);
-            Assert.True(removed >= 4);
-            foreach (string s in fastShards) Assert.True(File.Exists(s));
+            int removed = LocalAiManager.CleanupOldUnusedModels(baseDir, fastModelPath, fastMmprojPath, fastMtpPath);
+            Assert.True(removed >= 6);
+            Assert.True(File.Exists(fastModelPath));
             Assert.True(File.Exists(fastMmprojPath));
+            Assert.True(File.Exists(fastMtpPath));
+            Assert.False(File.Exists(retiredHuihui1));
+            Assert.False(File.Exists(retiredHuihui2));
             Assert.False(File.Exists(retiredFlash1));
             Assert.False(File.Exists(retiredFlash2));
             Assert.False(File.Exists(retiredFlash3));
             Assert.False(File.Exists(retiredFlashMmproj));
             Assert.False(Directory.Exists(legacyVisionDir));
 
-            // 4. Schema v9 settings with retired Heavy Qwen3.8-Flash-Next 125B auto-migrate to Qwen4-35B-A3B on Load()
+            // 4. Schema v9 settings with retired Heavy Qwen3.8-Flash-Next 125B + b13269 + 64K auto-migrate to DealignAI Qwen4 Q6_K + b13584 + 128K on Load()
             File.WriteAllText(
                 Path.Combine(baseDir, "settings.json"),
-                $"{{\"settingsSchemaVersion\":9,\"localAiModelProfile\":\"heavy-qwen38-125b\",\"localAiModelUrl\":\"{LocalAiManager.LegacyHeavyQwen38Url}\",\"localAiMmprojUrl\":\"{LocalAiManager.LegacyHeavyQwen38MmprojUrl}\"}}");
+                $"{{\"settingsSchemaVersion\":9,\"localAiContextSize\":65536,\"localAiLlamaCppUrl\":\"{LocalAiManager.LegacyLlamaCppB13269Url}\",\"localAiCudaRuntimeUrl\":\"{LocalAiManager.LegacyCudaRuntimeB13269Url}\",\"localAiModelProfile\":\"heavy-qwen38-125b\",\"localAiModelUrl\":\"{LocalAiManager.LegacyHeavyQwen38Url}\",\"localAiMmprojUrl\":\"{LocalAiManager.LegacyHeavyQwen38MmprojUrl}\"}}");
             Settings.Load(baseDir);
             Assert.Equal(10, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(131072, Settings.Current.LocalAiContextSize);
+            Assert.Equal(LocalAiManager.DefaultLlamaCppCudaUrl, Settings.Current.LocalAiLlamaCppUrl);
+            Assert.Equal(LocalAiManager.DefaultCudaRuntimeUrl, Settings.Current.LocalAiCudaRuntimeUrl);
             Assert.Equal(LocalAiManager.FastModelProfileId, Settings.Current.LocalAiModelProfile);
             Assert.Equal(LocalAiManager.DefaultModelUrl, Settings.Current.LocalAiModelUrl);
             Assert.Equal(LocalAiManager.DefaultMmprojUrl, Settings.Current.LocalAiMmprojUrl);
+            Assert.Equal(LocalAiManager.DefaultMtpUrl, Settings.Current.LocalAiMtpUrl);
+
+            // 5. Schema v9 settings with old Huihui Qwen4 Q8_0 also auto-migrate to DealignAI Qwen4 Q6_K on Load()
+            File.WriteAllText(
+                Path.Combine(baseDir, "settings.json"),
+                $"{{\"settingsSchemaVersion\":9,\"localAiContextSize\":65536,\"localAiModelProfile\":\"fast-qwen4-35b\",\"localAiModelUrl\":\"{LocalAiManager.LegacyHuihuiQwen4Url}\",\"localAiMmprojUrl\":\"{LocalAiManager.LegacyHuihuiQwen4MmprojUrl}\"}}");
+            Settings.Load(baseDir);
+            Assert.Equal(10, Settings.Current.SettingsSchemaVersion);
+            Assert.Equal(131072, Settings.Current.LocalAiContextSize);
+            Assert.Equal(LocalAiManager.DefaultModelUrl, Settings.Current.LocalAiModelUrl);
+            Assert.Equal(LocalAiManager.DefaultMmprojUrl, Settings.Current.LocalAiMmprojUrl);
+            Assert.Equal(LocalAiManager.DefaultMtpUrl, Settings.Current.LocalAiMtpUrl);
         }
 
         [Fact]
