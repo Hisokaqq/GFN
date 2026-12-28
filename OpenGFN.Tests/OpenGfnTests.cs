@@ -606,13 +606,13 @@ namespace OpenGFN.Tests
         {
             string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
 
-            // 1. All 14 desktop apps (including portable Antigravity CLI, qBittorrent, and WinRust, zero dead salsanowfiles.work URLs)
+            // 1. All 15 desktop apps (including portable Antigravity CLI, qBittorrent, WinRust, and SalsaSteam, zero dead salsanowfiles.work URLs)
             string appsPath = Path.Combine(repoRoot, "manifests", "apps.json");
             using (FileStream fs = File.OpenRead(appsPath))
             {
                 var apps = (List<AppEntry>)new DataContractJsonSerializer(typeof(List<AppEntry>)).ReadObject(fs);
-                Assert.Equal(14, apps.Count);
-                Assert.Equal(14, DefaultManifests.GetDefaultDesktopApps().Count);
+                Assert.Equal(15, apps.Count);
+                Assert.Equal(15, DefaultManifests.GetDefaultDesktopApps().Count);
                 Assert.Contains(apps, a => a.Name == "Waterfox");
                 Assert.Contains(apps, a => a.Name == "7-Zip");
                 Assert.Contains(apps, a => a.Name == "PeaZip File Explorer Archiver" && a.ExeName == "peazip.exe");
@@ -622,6 +622,7 @@ namespace OpenGFN.Tests
                 Assert.Contains(apps, a => a.Name == "Antigravity CLI" && a.ExeName == "agy.exe");
                 Assert.Contains(apps, a => a.Name == "qBittorrent" && a.ExeName == "qbittorrent.exe");
                 Assert.Contains(apps, a => a.Name == "WinRust" && a.FileExtension == "winrust" && a.ExeName == "rust-explorer.exe");
+                Assert.Contains(apps, a => a.Name == "SalsaSteam" && a.ExeName == "SteamSetup.exe");
                 Assert.All(apps, a => Assert.DoesNotContain("salsanowfiles.work", a.Url, StringComparison.OrdinalIgnoreCase));
                 Assert.All(DefaultManifests.GetDefaultDesktopApps(), a => Assert.DoesNotContain("salsanowfiles.work", a.Url, StringComparison.OrdinalIgnoreCase));
             }

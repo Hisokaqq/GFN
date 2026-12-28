@@ -110,5 +110,13 @@
     "run": "false",
     "url": "https://github.com/Lemxy/WinRust/releases/download/v0.8.5/WinRust.exe",
     "version": "0.8.5"
+  },
+  {
+    "name": "SalsaSteam",
+    "fileExtension": "exe",
+    "exeName": "SteamSetup.exe",
+    "run": "false",
+    "url": "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe",
+    "version": "1.0.0"
   }
 ]

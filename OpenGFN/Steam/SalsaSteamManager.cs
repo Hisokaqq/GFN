@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 using OpenGFN.Core;
@@ -17,13 +19,35 @@ namespace OpenGFN.Steam
     internal static class SalsaSteamManager
     {
         public const string ExeName = "SalsaSteamStartup.exe";
+        public const string InstallerExeName = "SteamSetup.exe";
+        private const string PrimaryInstallerUrl = "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe";
+        private const string MirrorInstallerUrl = "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe";
         private const int MinimumValidPeBytes = 16 * 1024;
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+
+        private static string Steam64Dir
+        {
+            get
+            {
+                string preferred = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SalsaSteam");
+                if (preferred.IndexOf(' ') < 0)
+                    return preferred;
+
+                string gfnFallback = @"I:\Apps\GFNUnchained\SalsaSteam";
+                if (Directory.Exists(@"I:\Apps\GFNUnchained"))
+                    return gfnFallback;
+
+                return @"C:\Users\Public\SalsaSteam";
+            }
+        }
 
         public static bool IsSalsaSteamEntry(AppEntry entry)
         {
             return entry != null &&
-                   string.Equals(entry.ExeName, ExeName, StringComparison.OrdinalIgnoreCase);
+                   (string.Equals(entry.ExeName, ExeName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(entry.ExeName, InstallerExeName, StringComparison.OrdinalIgnoreCase));
         }
 
         public static bool IsValidPeExecutable(string filePath, int minBytes = MinimumValidPeBytes)
@@ -54,7 +78,9 @@ namespace OpenGFN.Steam
             string exePath = Path.Combine(baseDirectory, ExeName);
             string markerPath = exePath + ".version";
 
-            if (entry != null && !string.IsNullOrWhiteSpace(entry.Url))
+            if (entry != null &&
+                string.Equals(entry.ExeName, ExeName, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(entry.Url))
             {
                 string versionKey = string.IsNullOrWhiteSpace(entry.Version) ? "1.0.0" : entry.Version.Trim();
                 bool needsDownload = !File.Exists(exePath) ||
@@ -123,31 +149,168 @@ namespace OpenGFN.Steam
 
             if (Settings.Current.Steam64Enabled)
             {
-                if (!File.Exists(exePath))
+                string targetDir = Steam64Dir;
+                string installerUrl = entry?.Url;
+                await Task.Run(() =>
                 {
-                    Logger.Warn("64-bit Steam is enabled, but SalsaSteamStartup.exe is not available.");
-                    return;
-                }
-
-                Process[] running = Process.GetProcessesByName("SalsaSteamStartup");
-                bool alreadyRunning = running.Length > 0;
-                foreach (Process p in running) p.Dispose();
-
-                if (!alreadyRunning)
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = exePath,
-                        Arguments = Settings.Current.SteamSilentLaunch ? "true" : "false",
-                        WorkingDirectory = baseDirectory,
-                        UseShellExecute = true
-                    });
-                    Logger.Success("Started 64-bit Steam (SalsaSteam).");
-                }
+                    EnsureSteam64(targetDir, installerUrl);
+                    LaunchSteam64(targetDir);
+                });
             }
             else
             {
                 RevertRegistryToStandardSteam();
+            }
+        }
+
+        private static bool IsSignedByValve(string filePath)
+        {
+            try
+            {
+#pragma warning disable SYSLIB0057
+                using (X509Certificate cert = X509Certificate.CreateFromSignedFile(filePath))
+#pragma warning restore SYSLIB0057
+                {
+                    string subject = cert?.Subject ?? string.Empty;
+                    return subject.IndexOf("Valve", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void EnsureSteam64(string targetDir, string installerUrl = null)
+        {
+            string preferredDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "SalsaSteam");
+            if (!string.Equals(targetDir, preferredDir, StringComparison.OrdinalIgnoreCase))
+                Logger.Info($"Steam64 target path '{preferredDir}' contains spaces; using space-free fallback '{targetDir}'.");
+            else
+                Logger.Info($"Steam64 target directory: {targetDir}");
+
+            string steamExe = Path.Combine(targetDir, "steam.exe");
+            if (File.Exists(steamExe))
+                return;
+
+            string tempInstaller = Path.Combine(Path.GetTempPath(), InstallerExeName);
+            try
+            {
+                Directory.CreateDirectory(targetDir);
+
+                string[] urls = !string.IsNullOrWhiteSpace(installerUrl) &&
+                                !string.Equals(installerUrl, PrimaryInstallerUrl, StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(installerUrl, MirrorInstallerUrl, StringComparison.OrdinalIgnoreCase)
+                    ? new[] { installerUrl, PrimaryInstallerUrl, MirrorInstallerUrl }
+                    : new[] { PrimaryInstallerUrl, MirrorInstallerUrl };
+
+                bool downloaded = false;
+                Exception lastError = null;
+                foreach (string url in urls)
+                {
+                    try
+                    {
+                        using (HttpResponseMessage resp = Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+                        {
+                            resp.EnsureSuccessStatusCode();
+                            using (Stream input = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                            using (FileStream output = File.Create(tempInstaller))
+                            {
+                                input.CopyTo(output);
+                            }
+                        }
+
+                        if (IsValidPeExecutable(tempInstaller))
+                        {
+                            downloaded = true;
+                            Logger.Info($"Downloaded Steam64 installer from {url}.");
+                            break;
+                        }
+
+                        Logger.Warn($"Steam64 installer from {url} failed PE MZ validation.");
+                    }
+                    catch (Exception ex)
+                    {
+                        lastError = ex;
+                        Logger.Warn($"Steam64 installer download failed ({url}): {ex.Message}");
+                    }
+                }
+
+                if (!downloaded)
+                {
+                    Logger.Warn($"Steam64 install skipped: could not download valid installer. {lastError?.Message}");
+                    return;
+                }
+
+                if (!IsSignedByValve(tempInstaller))
+                {
+                    Logger.Error("Steam64 installer aborted: Authenticode signature is missing or not signed by Valve.");
+                    return;
+                }
+
+                using (Process proc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = tempInstaller,
+                    Arguments = $"/S /D={targetDir}",
+                    WorkingDirectory = targetDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }))
+                {
+                    proc?.WaitForExit();
+                }
+
+                bool installed = false;
+                for (int i = 0; i < 120; i++)
+                {
+                    if (File.Exists(steamExe))
+                    {
+                        installed = true;
+                        break;
+                    }
+                    Thread.Sleep(1000);
+                }
+
+                if (installed)
+                    Logger.Success($"Installed Steam64 into {targetDir}.");
+                else
+                    Logger.Error($"Steam64 install failed: {steamExe} did not appear within 120 seconds.");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Steam64 download/install failed: {ex.Message}");
+            }
+            finally
+            {
+                try { if (File.Exists(tempInstaller)) File.Delete(tempInstaller); } catch { }
+            }
+        }
+
+        private static void LaunchSteam64(string targetDir)
+        {
+            string steamExe = Path.Combine(targetDir, "steam.exe");
+            if (!File.Exists(steamExe))
+            {
+                Logger.Warn($"64-bit Steam is enabled, but {steamExe} is not available.");
+                return;
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = steamExe,
+                    Arguments = Settings.Current.SteamSilentLaunch ? "-silent" : string.Empty,
+                    WorkingDirectory = targetDir,
+                    UseShellExecute = true
+                });
+                Logger.Success($"Started Steam64 from {steamExe}.");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Steam64 launch failed: {ex.Message}");
             }
         }
 
